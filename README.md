@@ -4,6 +4,7 @@ Editor e visualizador de HTML ao vivo. Abra `index.html` no navegador: não há 
 
 - O resultado atualiza enquanto você digita, com HTML, CSS e JavaScript no mesmo arquivo.
 - **Clique no resultado**: o código do elemento aparece selecionado no editor, e a página continua funcionando.
+- **Dois cliques num texto** do resultado: edite ali mesmo e o código muda a cada tecla. Enter ou clicar fora termina, Esc cancela.
 - **Inspecionar**: destaca os elementos sob o mouse e pausa os cliques da página; mover o cursor no código destaca o elemento.
 - Para isso, o resultado (nunca o seu arquivo) recebe atributos `data-ht-src` nas tags.
 - **Régua**: arraste para testar larguras, ou escolha celular, tablet ou desktop.

@@ -99,6 +99,7 @@ footer button{height:28px;color:var(--ink)}#saved{margin-inline-start:auto;paddi
 div.CodeMirror span.CodeMirror-matchingbracket{color:inherit;outline:1px solid var(--accent)}
 .CodeMirror-hints{background:var(--panel);border-color:var(--line);font:13px var(--mono);z-index:30}
 .CodeMirror-hint{color:var(--ink);padding:4px 8px}li.CodeMirror-hint-active{background:var(--accent);color:#111}
+.typing{background:light-dark(#ffd9c7,#5a2c16)}
 .flash{background:light-dark(#ffc9ae,#6b3214)}
 
 @media(max-width:820px){

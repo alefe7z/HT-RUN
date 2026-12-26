@@ -67,19 +67,115 @@ function previewBridge(cfg) {
   addEventListener('unhandledrejection', e => log('error', ['Promise rejeitada:', e.reason]));
   addEventListener('securitypolicyviolation', e => log('warn', ['Bloqueado pela política de segurança (' + e.effectiveDirective + '): ' + e.blockedURI]));
 
+  /* Edição de texto: dois cliques. O editor confirma que o trecho existe no código antes de abrir. */
+  let edit = null, asked = null, opening = 0;
+  const inEdit = e => edit && e.target.closest && e.target.closest('ht-edit') === edit.el;
+  const fit = () => { const none = !edit.el.textContent; edit.el.style.display = none ? 'inline-block' : 'inline'; edit.el.style.minWidth = none ? '1ch' : ''; };
+  const endEdit = () => {
+    if (!edit) return;
+    const { el, node, lead, trail } = edit;
+    edit = null;
+    node.nodeValue = lead + el.textContent + trail;
+    if (el.isConnected) { el.previousSibling.remove(); el.nextSibling.remove(); el.replaceWith(node); }
+    send('edit-end');
+  };
+  const startEdit = () => {
+    const { node, pre, x, y } = asked;
+    asked = null;
+    if (!node.isConnected) return;
+    const [, lead, core, trail] = /^([ \t\n\f\r]*)([^]*?)([ \t\n\f\r]*)$/.exec(node.nodeValue);
+    const el = document.createElement('ht-edit');
+    el.textContent = pre ? core : core.replace(/[ \t\n\f\r]+/g, ' ');
+    el.setAttribute('contenteditable', 'plaintext-only');
+    el.spellcheck = false;
+    const nowrap = getComputedStyle(node.parentNode).whiteSpace === 'nowrap';
+    el.style.cssText = 'outline:2px solid #ff4f00;outline-offset:3px;cursor:text;user-select:text;-webkit-user-select:text;white-space:' + (nowrap ? 'pre' : 'pre-wrap');
+    node.replaceWith(document.createTextNode(lead), el, document.createTextNode(trail));
+    if (!el.isContentEditable) el.setAttribute('contenteditable', 'true');
+    edit = { el, node, lead, trail, pre, first: el.textContent };
+    outline(null);
+    fit();
+    el.focus({ preventScroll: true });
+    const at = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y), s = getSelection();
+    if (at && el.contains(at.startContainer)) { s.removeAllRanges(); s.addRange(at); }
+    else { s.selectAllChildren(el); s.collapseToEnd(); }
+    el.addEventListener('blur', endEdit);
+  };
+  const typed = t => document.execCommand('insertText', false, edit.pre ? t : t.replace(/[ \t\n\f\r]+/g, ' '));
+  addEventListener('input', e => {
+    if (!inEdit(e)) return;
+    e.stopImmediatePropagation();
+    fit();
+    send('edit-text', { text: edit.el.textContent });
+  }, true);
+  addEventListener('beforeinput', e => {
+    if (!inEdit(e)) return;
+    e.stopImmediatePropagation();
+    if (/^(insertParagraph|insertLineBreak|insertFromDrop|format)/.test(e.inputType)) e.preventDefault();
+  }, true);
+  addEventListener('paste', e => {
+    if (!inEdit(e)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    typed(e.clipboardData.getData('text/plain'));
+  }, true);
+  /* Durante a edição, teclas e cliques não chegam à página (um botão não dispara com espaço, um link não abre). */
+  for (const t of ['keydown', 'keypress', 'keyup']) addEventListener(t, e => {
+    if (!inEdit(e)) return;
+    e.stopImmediatePropagation();
+    if (e.isComposing) return;
+    if (e.key === ' ') { e.preventDefault(); if (t === 'keydown') typed(' '); }
+    if (t !== 'keydown') return;
+    if (e.key === 'Enter') { e.preventDefault(); endEdit(); }
+    if (e.key === 'Escape') { e.preventDefault(); edit.el.textContent = edit.first; send('edit-text', { text: edit.first }); endEdit(); }
+  }, true);
+  for (const t of ['click', 'dblclick', 'pointerdown', 'pointerup', 'mousedown', 'mouseup']) addEventListener(t, e => {
+    if (!inEdit(e)) return;
+    e.stopImmediatePropagation();
+    if (t === 'click') e.preventDefault();
+  }, true);
+  addEventListener('dblclick', e => {
+    clearTimeout(opening);
+    const el = e.target;
+    if (!e.isTrusted || !el.closest || el.closest('input,textarea,select,video,audio,canvas,[contenteditable]')) return;
+    const all = [...el.childNodes].filter(n => n.nodeType === 3 && n.length), texts = all.filter(n => /[^ \t\n\f\r]/.test(n.nodeValue));
+    const over = n => {
+      const r = document.createRange();
+      r.selectNodeContents(n);
+      return [...r.getClientRects()].some(b => e.clientX >= b.left - 2 && e.clientX <= b.right + 2 && e.clientY >= b.top - 2 && e.clientY <= b.bottom + 2);
+    };
+    const node = texts.find(over) || (texts.length === 1 && el.children.length === 0 ? texts[0] : null);
+    if (!node) return;
+    if (!el.dataset.htSrc || el.closest('svg')) { send('no-edit', { svg: !!el.closest('svg') }); return; }
+    const pre = /^(pre|break-spaces)/.test(getComputedStyle(el).whiteSpace);
+    asked = { node, pre, x: e.clientX, y: e.clientY };
+    send('edit', { at: +el.dataset.htSrc, index: all.indexOf(node), text: node.nodeValue, pre });
+  }, true);
+
   /* A navegação trocaria a página editada por outra: âncoras rolam, links externos abrem em nova aba. */
   addEventListener('click', e => {
     const a = e.target.closest && e.target.closest('a[href]');
     if (!a || e.defaultPrevented) return;
     const href = a.getAttribute('href').trim();
+    /* Espera um instante: pode ser o começo de dois cliques para editar o texto do link. */
+    const soon = go => { e.preventDefault(); clearTimeout(opening); if (e.detail < 2) opening = setTimeout(go, e.detail ? 280 : 0); };
     if (href[0] === '#') {
-      e.preventDefault();
-      let id = href.slice(1);
-      try { id = decodeURIComponent(id); } catch (x) { /* usa como está */ }
-      const to = document.getElementById(id);
-      if (to) to.scrollIntoView({ behavior: 'smooth' });
-      else if (!id || id === 'top') scrollTo({ top: 0, behavior: 'smooth' });
-    } else if (/^(https?:)?\/\//i.test(href)) { a.target = '_blank'; a.rel = 'noopener'; }
+      soon(() => {
+        let id = href.slice(1);
+        try { id = decodeURIComponent(id); } catch (x) { /* usa como está */ }
+        const to = document.getElementById(id);
+        if (to) to.scrollIntoView({ behavior: 'smooth' });
+        else if (!id || id === 'top') scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    } else if (/^(https?:)?\/\//i.test(href)) {
+      soon(() => {
+        const out = document.createElement('a');
+        out.href = a.href;
+        out.target = '_blank';
+        out.rel = 'noopener';
+        out.click();
+      });
+    }
     else if (!/^(javascript|mailto|tel|blob|data):/i.test(href)) { e.preventDefault(); log('warn', ['Link para outro arquivo não abre no resultado: ' + href]); }
   });
   addEventListener('submit', e => {
@@ -115,7 +211,7 @@ function previewBridge(cfg) {
   };
   const hit = e => e.target.closest && e.target.closest('[data-ht-src]');
   if (cfg.inspect) {
-    addEventListener('mouseover', e => outline(hit(e)), true);
+    addEventListener('mouseover', e => outline(edit ? null : hit(e)), true);
     addEventListener('scroll', () => outline(null), true);
     for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) addEventListener(t, e => e.stopImmediatePropagation(), true);
     addEventListener('click', e => {
@@ -139,7 +235,9 @@ function previewBridge(cfg) {
   }
   addEventListener('message', e => {
     if (e.source !== parent || !e.data) return;
-    if (e.data.type === 'mark') {
+    if (e.data.type === 'edit-ok' && asked) { endEdit(); startEdit(); }
+    if (e.data.type === 'shift') for (const el of document.querySelectorAll('[data-ht-src]')) if (+el.dataset.htSrc > e.data.after) el.dataset.htSrc = +el.dataset.htSrc + e.data.by;
+    if (e.data.type === 'mark' && !edit) {
       const el = document.querySelector('[data-ht-src="' + e.data.at + '"]');
       if (el && document.body && document.body.contains(el)) { el.scrollIntoView({ block: 'nearest' }); requestAnimationFrame(() => requestAnimationFrame(() => outline(el))); }
       else outline(null);

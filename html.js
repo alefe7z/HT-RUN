@@ -84,5 +84,39 @@ const HTMLSource = (() => {
     return at;
   }
 
-  return { scan, problems, build, elements, imagePoint };
+  // Trechos de texto que são filhos diretos do elemento que começa em "at": [[início, fim], ...]
+  function textGaps(src, at) {
+    const els = elements(src), e = els.find(e => e.start === at), out = [];
+    if (!e) return out;
+    let pos = e.end;
+    const add = (a, b) => {
+      for (const m of src.slice(a, b).matchAll(/<!--[\s\S]*?(?:-->|$)/g)) { out.push([pos, a + m.index]); pos = a + m.index + m[0].length; }
+      out.push([pos, b]);
+    };
+    for (const c of els) if (c.start >= pos && c.start < e.closeStart) { add(pos, c.start); pos = c.closeEnd; }
+    if (pos < e.closeStart) add(pos, e.closeStart);
+    return out.filter(([a, b]) => a < b);
+  }
+
+  // Divide o texto do código em unidades: um caractere, uma entidade (&copy;) ou um grupo de espaços.
+  const decoder = document.createElement('textarea');
+  const units = (raw, pre) => (raw.match(pre ? /&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);?|[\s\S]/gi : /&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);?|[ \t\n\f\r]+|[\s\S]/gi) || []).map(r => {
+    if (!pre && /^[ \t\n\f\r]/.test(r)) return { raw: r, text: ' ' };
+    if (r[0] !== '&' || r.length < 2) return { raw: r, text: r };
+    decoder.innerHTML = r;
+    return { raw: r, text: decoder.value };
+  });
+  const plain = (raw, pre) => units(raw, pre).map(u => u.text).join('');
+  const escape = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\u00a0/g, '&nbsp;');
+
+  // Menor troca que faz "raw" valer "text": preserva entidades e quebras de linha fora do que mudou.
+  function patch(raw, text, pre) {
+    const u = units(raw, pre);
+    let a = 0, i = 0, b = u.length, j = text.length, from = 0, to = raw.length;
+    while (a < b && text.startsWith(u[a].text, i)) { i += u[a].text.length; from += u[a++].raw.length; }
+    while (b > a && j - u[b - 1].text.length >= i && text.endsWith(u[b - 1].text, j)) { j -= u[--b].text.length; to -= u[b].raw.length; }
+    return { from, to, text: escape(text.slice(i, j)) };
+  }
+
+  return { scan, problems, build, elements, imagePoint, textGaps, plain, patch };
 })();

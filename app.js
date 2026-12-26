@@ -119,6 +119,7 @@ function goTo(from, to, focus = true) {
 let runTimer;
 cm.on('changes', () => {
   doc().code = cm.getValue(); refresh(); later();
+  if (fromPreview) return; // o resultado já mostra essa mudança
   clearTimeout(runTimer);
   if (state.auto) runTimer = setTimeout(run, 350);
 });
@@ -131,6 +132,7 @@ cm.on('cursorActivity', () => {
 let live = null, next = null, inspecting = false, ranSource = '';
 function run() {
   clearTimeout(runTimer);
+  endText();
   next?.el.remove();
   const d = doc(), m = meta(d), el = document.createElement('iframe');
   const id = uid(), me = next = { el, id, doc: d, logs: [] };
@@ -164,14 +166,48 @@ addEventListener('message', e => {
   else if (d.type === 'log') f.logs ? f.logs.length < 500 && f.logs.push(d) : addLog(d);
   else if (d.type === 'clear') f.logs ? f.logs = [] : clearLog();
   else if (d.type === 'scroll' && f === live) Object.assign(meta(f.doc), { x: +d.x || 0, y: +d.y || 0 });
+  else if (f === live && d.type === 'edit') startText(d);
+  else if (f === live && d.type === 'edit-text') editText(String(d.text));
+  else if (f === live && d.type === 'edit-end') endText();
+  else if (f === live && d.type === 'no-edit') toast(d.svg ? 'Texto dentro de um desenho SVG: edite no código' : 'Este texto é criado pelo JavaScript: edite no código');
   else if (d.type === 'pick' && f === live) {
     if (d.soft && (state.view === 'preview' || ranSource !== doc().code)) return;
     if (ranSource !== doc().code) { run(); return toast('O código mudou: clique de novo no elemento'); }
     const t = HTMLSource.scan(ranSource).find(t => t.start === d.at);
     if (t) goTo(cm.posFromIndex(t.start), cm.posFromIndex(t.end), !d.soft);
+    if (d.soft && t?.name !== 'img' && !state.tip) { state.tip = true; later(); toast('Dê dois cliques num texto para editar ali mesmo'); }
     if (t?.name === 'img') toast('Imagem selecionada', 'Trocar', () => $('picfile').click());
   }
 });
+/* Texto editado no resultado: "typing" guarda o trecho do código que corresponde a ele. */
+let typing = null, fromPreview = false;
+const edges = /^[ \t\n\f\r]+|[ \t\n\f\r]+$/g;
+function startText({ at, index, text, pre }) {
+  endText();
+  if (ranSource !== doc().code) { run(); return toast('O código mudou: dê dois cliques de novo'); }
+  const want = HTMLSource.plain(String(text).replace(/&/g, '&amp;'), pre).replace(edges, '');
+  const same = ([a, b]) => HTMLSource.plain(ranSource.slice(a, b), pre).replace(edges, '') === want;
+  const gaps = HTMLSource.textGaps(ranSource, at), gap = gaps[index] && same(gaps[index]) ? gaps[index] : gaps.find(same);
+  if (!gap) return toast('Este texto foi mudado pelo JavaScript: edite no código');
+  const raw = ranSource.slice(...gap), a = gap[0] + /^[ \t\n\f\r]*/.exec(raw)[0].length, b = gap[1] - /[ \t\n\f\r]*$/.exec(raw)[0].length;
+  const from = cm.posFromIndex(a);
+  typing = { pre, mark: cm.markText(from, cm.posFromIndex(b), { inclusiveLeft: true, inclusiveRight: true, clearWhenEmpty: false, className: 'typing' }) };
+  cm.setCursor(from); cm.scrollIntoView(from, 120);
+  live.el.focus();
+  live.el.contentWindow.postMessage({ type: 'edit-ok' }, '*');
+}
+function editText(text) {
+  const r = typing?.mark.find();
+  if (!r) return;
+  const start = cm.indexFromPos(r.from), p = HTMLSource.patch(cm.getRange(r.from, r.to), text, typing.pre);
+  if (p.from === p.to && !p.text) return;
+  fromPreview = true;
+  cm.replaceRange(p.text, cm.posFromIndex(start + p.from), cm.posFromIndex(start + p.to), '+preview');
+  fromPreview = false;
+  ranSource = doc().code;
+  live.el.contentWindow.postMessage({ type: 'shift', after: start - 1, by: p.text.length - (p.to - p.from) }, '*');
+}
+function endText() { typing?.mark.clear(); typing = null; }
 function mark() {
   if (ranSource !== doc().code) return;
   const at = cm.indexFromPos(cm.getCursor('from'));
