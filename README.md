@@ -3,7 +3,9 @@
 Editor e visualizador de HTML ao vivo. Abra `index.html` no navegador: não há instalação nem servidor.
 
 - O resultado atualiza enquanto você digita, com HTML, CSS e JavaScript no mesmo arquivo.
-- **Inspecionar**: clique num elemento do resultado para ir ao código dele; mover o cursor no código destaca o elemento.
+- **Clique no resultado**: o código do elemento aparece selecionado no editor, e a página continua funcionando.
+- **Inspecionar**: destaca os elementos sob o mouse e pausa os cliques da página; mover o cursor no código destaca o elemento.
+- Para isso, o resultado (nunca o seu arquivo) recebe atributos `data-ht-src` nas tags.
 - **Régua**: arraste para testar larguras, ou escolha celular, tablet ou desktop.
 - **Console**: mensagens, erros com link para a linha e avaliação de expressões.
 - Vários arquivos em abas, abrir por arrastar e soltar, salvar, formatar, localizar e substituir, autocompletar.

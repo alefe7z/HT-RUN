@@ -107,9 +107,9 @@ function lint() {
   b.textContent = `Linha ${at.line + 1}: ${list[0].text}` + (list.length > 1 ? ` (mais ${list.length - 1})` : '');
   b.onclick = () => goTo(at);
 }
-function goTo(from, to) {
+function goTo(from, to, focus = true) {
   if (state.view === 'preview') setView('split');
-  cm.setSelection(from, to || from); cm.scrollIntoView(from, 120); cm.focus();
+  cm.setSelection(from, to || from); cm.scrollIntoView(from, 120); if (focus) cm.focus();
   const line = cm.addLineClass(from.line, 'wrap', 'flash');
   setTimeout(() => cm.removeLineClass(line, 'wrap', 'flash'), 900);
 }
@@ -137,7 +137,7 @@ function run() {
   el.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-pointer-lock');
   el.allow = 'fullscreen';
   el.title = 'Resultado de ' + d.name; el.className = 'wait';
-  el.srcdoc = HTMLSource.build(d.code, bridgeScript({ id, x: m.x || 0, y: m.y || 0, inspect: inspecting }), inspecting);
+  el.srcdoc = HTMLSource.build(d.code, bridgeScript({ id, x: m.x || 0, y: m.y || 0, inspect: inspecting }));
   // Se um laço infinito travar a aba, a próxima abertura começa pausada.
   store.set(RUNNING, 1);
   el.onload = () => show(me);
@@ -163,9 +163,10 @@ addEventListener('message', e => {
   else if (d.type === 'clear') f.logs ? f.logs = [] : clearLog();
   else if (d.type === 'scroll' && f === live) Object.assign(meta(f.doc), { x: +d.x || 0, y: +d.y || 0 });
   else if (d.type === 'pick' && f === live) {
+    if (d.soft && (state.view === 'preview' || ranSource !== doc().code)) return;
     if (ranSource !== doc().code) { run(); return toast('O código mudou: clique de novo no elemento'); }
     const t = HTMLSource.scan(ranSource).find(t => t.start === d.at);
-    if (t) goTo(cm.posFromIndex(t.start), cm.posFromIndex(t.end));
+    if (t) goTo(cm.posFromIndex(t.start), cm.posFromIndex(t.end), !d.soft);
   }
 });
 function mark() {

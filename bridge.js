@@ -31,7 +31,7 @@ function previewBridge(cfg) {
     try {
       if (typeof v === 'string') return v;
       if (v instanceof Error) return v.stack && v.stack.includes(v.message) ? v.stack : v.name + ': ' + v.message;
-      if (v instanceof Element) return v.outerHTML.slice(0, 600);
+      if (v instanceof Element) return v.outerHTML.replace(/ data-ht-src="\d+"/g, '').slice(0, 600);
       if (v instanceof Map) return 'Map ' + show([...v]);
       if (v instanceof Set) return 'Set ' + show([...v]);
       if (typeof v !== 'object' || v === null) return typeof v === 'bigint' ? v + 'n' : String(v);
@@ -113,8 +113,8 @@ function previewBridge(cfg) {
     box.style.width = r.width + 'px';
     box.style.height = r.height + 'px';
   };
+  const hit = e => e.target.closest && e.target.closest('[data-ht-src]');
   if (cfg.inspect) {
-    const hit = e => e.target.closest && e.target.closest('[data-ht-src]');
     addEventListener('mouseover', e => outline(hit(e)), true);
     addEventListener('scroll', () => outline(null), true);
     for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) addEventListener(t, e => e.stopImmediatePropagation(), true);
@@ -125,6 +125,17 @@ function previewBridge(cfg) {
       if (el) { outline(el); send('pick', { at: +el.dataset.htSrc }); }
     }, true);
     document.documentElement.style.cursor = 'crosshair';
+  } else {
+    /* Clique normal: mostra o código e deixa a página reagir. */
+    let hide;
+    addEventListener('click', e => {
+      const el = e.isTrusted && hit(e);
+      if (!el) return;
+      send('pick', { at: +el.dataset.htSrc, soft: true });
+      outline(el);
+      clearTimeout(hide);
+      hide = setTimeout(() => outline(null), 900);
+    }, true);
   }
   addEventListener('message', e => {
     if (e.source !== parent || !e.data) return;

@@ -38,13 +38,13 @@ const HTMLSource = (() => {
   }
 
   // Monta o documento executado. Nada aqui acrescenta quebras de linha: os números de linha dos erros continuam certos.
-  function build(src, script, mark) {
+  function build(src, script) {
     const tags = scan(src), find = n => tags.find(t => t.name === n && !t.close);
     const doctype = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i.exec(src);
     const host = find('head') || find('html');
     const at = host ? host.end : doctype ? doctype[0].length : 0;
     const cuts = [[at, script]];
-    if (mark) for (const t of tags) if (!t.close) cuts.push([t.nameEnd, ` data-ht-src="${t.start}"`]);
+    for (const t of tags) if (!t.close) cuts.push([t.nameEnd, ` data-ht-src="${t.start}"`]);
     cuts.sort((a, b) => a[0] - b[0]);
     let out = '', last = 0;
     for (const [i, text] of cuts) { out += src.slice(last, i) + text; last = i; }
