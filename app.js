@@ -141,7 +141,7 @@ function run() {
   el.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-pointer-lock');
   el.allow = 'fullscreen';
   el.title = 'Resultado de ' + d.name; el.className = 'wait';
-  el.srcdoc = Images.embed(d, HTMLSource.build(d.code, bridgeScript({ id, x: m.x || 0, y: m.y || 0, inspect: inspecting })));
+  el.srcdoc = Images.embed(d, HTMLSource.build(d.code, bridgeScript({ id, x: m.x || 0, y: m.y || 0, inspect: inspecting, move: moving })));
   // Se um laço infinito travar a aba, a próxima abertura começa pausada.
   store.set(RUNNING, 1);
   el.onload = () => show(me);
@@ -168,6 +168,9 @@ addEventListener('message', e => {
   else if (d.type === 'scroll' && f === live) { Object.assign(meta(f.doc), { x: +d.x || 0, y: +d.y || 0 }); $('dot').hidden = true; }
   else if (f === live && d.type === 'color') openColor(d);
   else if (f === live && d.type === 'press') closeColor();
+  else if (f === live && d.type === 'move-start') startMove(d);
+  else if (f === live && d.type === 'move' && Array.isArray(d.styles)) for (const [name, value] of d.styles) tweak(+d.at, { mode: 'style', name: String(name) }, String(value), `*mover-${d.id}`);
+  else if (f === live && d.type === 'reorder') reorder(d);
   else if (f === live && d.type === 'edit') startText(d);
   else if (f === live && d.type === 'edit-text') editText(String(d.text));
   else if (f === live && d.type === 'edit-end') endText();
@@ -287,17 +290,50 @@ function setColor(change) {
   const it = tint.items[tint.on], p = it.mark.find();
   Object.assign(it.hsv, change); drawColor();
   if (!p) return;
-  const at = cm.indexFromPos(p), color = toHex(it.hsv), c = HTMLSource.paint(ranSource, at, it, color);
-  if (!c || ranSource.slice(c.from, c.to) === c.text) return;
-  fromPreview = true;
+  const color = toHex(it.hsv);
   // Origem com "*": arrastar no círculo vira um único passo de desfazer.
-  cm.replaceRange(c.text, cm.posFromIndex(c.from), cm.posFromIndex(c.to), `*cor-${tint.id}-${tint.on}`);
+  if (tweak(cm.indexFromPos(p), it, color, `*cor-${tint.id}-${tint.on}`)) live.el.contentWindow.postMessage({ type: 'paint', index: tint.on, mode: it.mode, name: it.name, important: it.important, color }, '*');
+}
+// Escreve um estilo ou atributo na tag em "at" sem recarregar o resultado, que já mostra a mudança.
+function tweak(at, spec, value, origin) {
+  if (ranSource !== doc().code) return false;
+  const c = HTMLSource.paint(ranSource, at, spec, value);
+  if (!c || ranSource.slice(c.from, c.to) === c.text) return false;
+  fromPreview = true;
+  cm.replaceRange(c.text, cm.posFromIndex(c.from), cm.posFromIndex(c.to), origin);
   fromPreview = false;
   ranSource = doc().code;
-  const win = live.el.contentWindow;
-  win.postMessage({ type: 'paint', index: tint.on, mode: it.mode, name: it.name, important: it.important, color }, '*');
-  win.postMessage({ type: 'shift', after: at, by: c.text.length - (c.to - c.from) }, '*');
+  live.el.contentWindow.postMessage({ type: 'shift', after: at, by: c.text.length - (c.to - c.from) }, '*');
+  return true;
 }
+
+/* ---------- Mover ---------- */
+let moving = '';
+function startMove({ at }) {
+  closeColor();
+  if (ranSource !== doc().code) { run(); return toast('O código mudou: arraste de novo'); }
+  const p = cm.posFromIndex(+at);
+  if (state.view !== 'preview') goTo(p, p, false);
+}
+function reorder({ at, ref, where }) {
+  if (ranSource !== doc().code) { run(); return toast('O código mudou: arraste de novo'); }
+  const m = HTMLSource.move(ranSource, at, ref, where);
+  if (!m) return toast('Não dá para mover: há uma tag sem fechamento ali');
+  fromPreview = true;
+  cm.operation(() => { for (const e of m.edits) cm.replaceRange(e.text, cm.posFromIndex(e.from), cm.posFromIndex(e.to), '*ordem-' + m.at + uid()); });
+  fromPreview = false;
+  const p = cm.posFromIndex(m.at);
+  if (state.view !== 'preview') goTo(p, p, false);
+  run();
+}
+function setMove(mode) {
+  moving = mode;
+  $('move').setAttribute('aria-pressed', !!mode); $('movemode').hidden = !mode;
+  if (inspecting && mode) { inspecting = false; $('inspect').setAttribute('aria-pressed', false); run(); }
+  else live?.el.contentWindow.postMessage({ type: 'moving', mode }, '*');
+}
+$('move').onclick = () => { setMove(moving ? '' : $('movemode').value); if (moving) toast(moving === 'free' ? 'Arraste um item. As setas do teclado ajustam a posição.' : 'Arraste um item até a linha laranja aparecer no lugar certo.'); };
+$('movemode').onchange = e => setMove(e.target.value);
 $('dot').onclick = showColor;
 drag($('wheel'), e => {
   const r = $('wheel').getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2;
@@ -611,7 +647,7 @@ $('format').onclick = format;
 $('run').onclick = run;
 function setAuto(on) { state.auto = on; $('auto').setAttribute('aria-pressed', on); later(); }
 $('auto').onclick = () => { setAuto(!state.auto); if (state.auto) run(); };
-$('inspect').onclick = () => { inspecting = !inspecting; $('inspect').setAttribute('aria-pressed', inspecting); run(); };
+$('inspect').onclick = () => { if (!inspecting) setMove(''); inspecting = !inspecting; $('inspect').setAttribute('aria-pressed', inspecting); run(); };
 
 $('newmenu').innerHTML = TEMPLATES.map((t, i) => `<button data-i="${i}">${t.label}</button>`).join('');
 const menu = on => { $('newmenu').hidden = !on; $('new').setAttribute('aria-expanded', on); };

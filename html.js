@@ -143,5 +143,29 @@ const HTMLSource = (() => {
     return { from, to, text: `${found[1]}=${q}${css}${q}` };
   }
 
-  return { scan, problems, build, elements, imagePoint, textGaps, plain, patch, paint };
+  // Leva o elemento em "at" para antes, depois ou dentro ("in") do elemento em "ref", com a linha e o recuo certos.
+  // Devolve as duas trocas a fazer no código e a posição nova, ou null se alguma tag não estiver bem fechada.
+  function move(src, at, ref, where) {
+    const els = elements(src), e = els.find(x => x.start === at), r = els.find(x => x.start === ref);
+    const closed = x => VOID.test(x.name) || x.self || src.slice(x.closeStart, x.closeEnd).toLowerCase().startsWith('</' + x.name);
+    if (!e || !r || !closed(e) || !closed(r) || (r.start >= e.start && r.start < e.closeEnd)) return null;
+    const blank = s => /^[ \t]*$/.test(s), lineStart = i => src.lastIndexOf('\n', i - 1) + 1, lineEnd = i => { const n = src.indexOf('\n', i); return n < 0 ? src.length : n; };
+    const from = lineStart(e.start), pad = src.slice(from, e.start), to = lineEnd(e.closeEnd);
+    const alone = blank(pad) && blank(src.slice(e.closeEnd, to));
+    const cut = alone ? [from, Math.min(to + 1, src.length)] : [e.start, e.closeEnd];
+    const refPad = /^[ \t]*/.exec(src.slice(lineStart(r.start)))[0], newPad = where === 'in' ? refPad + '  ' : refPad;
+    let body = src.slice(e.start, e.closeEnd), p, before = '', after = '';
+    if (alone && !/<(pre|textarea|script|style)\b/i.test(body)) body = body.split('\n').map((l, i) => i && l.startsWith(pad) ? newPad + l.slice(pad.length) : l).join('\n');
+    if (where === 'before') { p = r.start; if (alone && blank(src.slice(lineStart(p), p))) after = '\n' + refPad; }
+    else if (where === 'after') { p = r.closeEnd; if (alone && blank(src.slice(p, lineEnd(p)))) before = '\n' + refPad; }
+    else {
+      p = r.closeStart;
+      if (alone && blank(src.slice(lineStart(p), p)) && lineStart(p) > r.start) { p = lineStart(p); before = newPad; after = '\n'; }
+    }
+    if (p > cut[0] && p < cut[1]) return null;
+    const put = { from: p, to: p, text: before + body + after }, drop = { from: cut[0], to: cut[1], text: '' };
+    return { edits: p >= cut[1] ? [put, drop] : [drop, put], at: p + before.length - (p >= cut[1] ? cut[1] - cut[0] : 0) };
+  }
+
+  return { scan, problems, build, elements, imagePoint, textGaps, plain, patch, paint, move };
 })();

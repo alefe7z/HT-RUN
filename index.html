@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>HT-RUN editor HTML</title>
-<meta name="claude:search" content="Editor e visualizador de HTML ao vivo, em português. A pessoa escreve ou abre um arquivo HTML, com CSS e JavaScript, e vê o resultado atualizar ao lado; testa larguras de tela arrastando uma régua, clica num elemento para ver seu código, dá dois cliques num texto para editá-lo, muda cores num círculo lê o console, anexa imagens e exporta o site num arquivo só. Visual em alumínio claro ou preto com ponteiro laranja. Também chamado de playground de código, no estilo do CodePen ou JSFiddle.">
+<meta name="claude:search" content="Editor e visualizador de HTML ao vivo, em português. A pessoa escreve ou abre um arquivo HTML, com CSS e JavaScript, e vê o resultado atualizar ao lado; testa larguras de tela arrastando uma régua, clica num elemento para ver seu código, dá dois cliques num texto para editá-lo, muda cores num círculo, arrasta elementos lê o console, anexa imagens e exporta o site num arquivo só. Visual em alumínio claro ou preto com ponteiro laranja. Também chamado de playground de código, no estilo do CodePen ou JSFiddle.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23ff4f00'/%3E%3Cpath d='M5 3l7 5-7 5z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/codemirror/codemirror.css">
@@ -59,6 +59,8 @@
       <select id="device" aria-label="Tamanho da tela"></select>
       <span class="size"><input id="w" type="number" min="240" max="3840" aria-label="Largura em pixels"> px <span id="zoom"></span></span>
       <span class="tools">
+        <button id="move" aria-pressed="false" title="Arraste os itens do resultado">Mover</button>
+        <select id="movemode" aria-label="Como mover" hidden><option value="free">Livre</option><option value="order">Reordenar</option></select>
         <button id="inspect" aria-pressed="false" title="Destaca os elementos sob o cursor e pausa os cliques da página">Inspecionar</button>
         <button id="auto" aria-pressed="true" title="Atualizar enquanto digita">Ao vivo</button>
         <button id="run" title="Executar (Ctrl+Enter)">Executar</button>
