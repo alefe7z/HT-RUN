@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>HT-RUN editor HTML</title>
-<meta name="claude:search" content="Editor e visualizador de HTML ao vivo, em português. A pessoa escreve ou abre um arquivo HTML, com CSS e JavaScript, e vê o resultado atualizar ao lado; testa larguras de tela arrastando uma régua, clica num elemento para ver seu código, dá dois cliques num texto para editá-lo lê o console, anexa imagens e exporta o site num arquivo só. Visual em alumínio claro ou preto com ponteiro laranja. Também chamado de playground de código, no estilo do CodePen ou JSFiddle.">
+<meta name="claude:search" content="Editor e visualizador de HTML ao vivo, em português. A pessoa escreve ou abre um arquivo HTML, com CSS e JavaScript, e vê o resultado atualizar ao lado; testa larguras de tela arrastando uma régua, clica num elemento para ver seu código, dá dois cliques num texto para editá-lo, muda cores num círculo lê o console, anexa imagens e exporta o site num arquivo só. Visual em alumínio claro ou preto com ponteiro laranja. Também chamado de playground de código, no estilo do CodePen ou JSFiddle.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23ff4f00'/%3E%3Cpath d='M5 3l7 5-7 5z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/codemirror/codemirror.css">
@@ -79,6 +79,15 @@
   <button id="problems" hidden></button>
   <span id="pos"></span><span id="bytes"></span><span id="saved" role="status"></span>
 </footer>
+<button id="dot" hidden aria-label="Mudar a cor deste item" title="Mudar a cor"></button>
+<div id="color" role="dialog" aria-label="Cor do item" hidden>
+  <div id="targets" role="group" aria-label="O que pintar"></div>
+  <div id="wheel" tabindex="0" role="application" aria-label="Círculo de cores: setas laterais mudam o matiz, setas verticais a saturação"><i></i></div>
+  <label>Brilho <input type="range" id="bright" min="0" max="100"></label>
+  <label>Opacidade <input type="range" id="alpha" min="0" max="100"></label>
+  <label>Código <input id="hex" spellcheck="false" autocomplete="off" maxlength="9"></label>
+  <div id="swatches" role="group" aria-label="Cores já usadas nesta página"></div>
+</div>
 <div id="toast" role="status" hidden><span></span><button></button></div>
 <div id="drop" hidden>Solte aqui imagens ou um arquivo HTML</div>
 

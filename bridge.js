@@ -152,6 +152,71 @@ function previewBridge(cfg) {
     send('edit', { at: +el.dataset.htSrc, index: all.indexOf(node), text: node.nodeValue, pre });
   }, true);
 
+  /* Cores: lista o que pode ser pintado no item clicado; o editor abre o círculo e devolve a escolha. */
+  let targets = [];
+  const rgba = v => {
+    if (!v || v === 'none' || v.startsWith('url')) return [0, 0, 0, 0];
+    const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    c.fillStyle = v;
+    c.fillRect(0, 0, 1, 1);
+    return [...c.getImageData(0, 0, 1, 1).data];
+  };
+  /* Uma cor de teste mostra se a mudança vai valer ou se alguma regra do CSS ganha dela. */
+  const wins = (el, name, set) => {
+    const read = () => getComputedStyle(el).getPropertyValue(name === 'background' ? 'background-color' : name === 'border-color' ? 'border-top-color' : name);
+    const style = el.getAttribute('style'), attr = el.getAttribute(name);
+    el.style.setProperty('transition', 'none', 'important');
+    set();
+    const ok = read() === 'rgb(1, 2, 3)';
+    if (attr === null) el.removeAttribute(name); else el.setAttribute(name, attr);
+    if (style === null) el.removeAttribute('style'); else el.setAttribute('style', style);
+    el.style.setProperty('transition', 'none', 'important');
+    read();
+    if (style === null) el.removeAttribute('style'); else el.setAttribute('style', style);
+    return ok;
+  };
+  const colors = (el, e, open) => {
+    if (!el) return;
+    const list = [], css = getComputedStyle(el), tag = n => n.localName;
+    const add = (node, name, label, value) => {
+      let mode = 'style', important = false;
+      if ((name === 'fill' || name === 'stroke') && wins(node, name, () => node.setAttribute(name, 'rgb(1, 2, 3)'))) mode = 'attr';
+      else important = !wins(node, name, () => node.style.setProperty(name, 'rgb(1, 2, 3)'));
+      list.push({ node, at: +node.dataset.htSrc, name, label, mode, important, color: rgba(value), tag: tag(node) });
+    };
+    if (el.ownerSVGElement) {
+      const order = [['fill', 'Preenchimento'], ['stroke', 'Contorno']];
+      if (css.fill === 'none' && css.stroke !== 'none') order.reverse();
+      for (const [name, label] of order) add(el, name, label, css[name]);
+    } else {
+      const bg = (node, label) => {
+        const s = getComputedStyle(node), i = s.backgroundImage;
+        add(node, i.includes('gradient(') && !i.includes('url(') ? 'background' : 'background-color', label, s.backgroundColor);
+      };
+      const painted = n => { const s = getComputedStyle(n); return s.backgroundImage !== 'none' || rgba(s.backgroundColor)[3] > 0; };
+      const own = painted(el), text = [...el.childNodes].some(n => n.nodeType === 3 && n.nodeValue.trim()) || /^(input|textarea|select)$/.test(tag(el));
+      if (own) bg(el, 'Fundo');
+      if (text) add(el, 'color', 'Texto', css.color);
+      if (!own) {
+        let up = el === document.documentElement ? document.body : el.parentElement;
+        while (up && !(painted(up) && up.dataset.htSrc)) up = up.parentElement;
+        if (up) bg(up, 'Fundo atrás');
+        bg(el, 'Fundo do item');
+      }
+      if (parseFloat(css.borderTopWidth) > 0 && css.borderTopStyle !== 'none') add(el, 'border-color', 'Borda', css.borderTopColor);
+    }
+    targets = list.map(t => t.node);
+    send('color', { open, x: e.clientX, y: e.clientY, items: list.map(({ node, ...t }) => t) });
+  };
+  const source = e => e.target.closest && e.target.closest('[data-ht-src]');
+  addEventListener('pointerdown', () => send('press'), true);
+  addEventListener('contextmenu', e => {
+    if (!e.isTrusted || e.shiftKey || inEdit(e)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    colors(source(e), e, true);
+  }, true);
+
   /* A navegação trocaria a página editada por outra: âncoras rolam, links externos abrem em nova aba. */
   addEventListener('click', e => {
     const a = e.target.closest && e.target.closest('a[href]');
@@ -218,7 +283,7 @@ function previewBridge(cfg) {
       e.preventDefault();
       e.stopImmediatePropagation();
       const el = hit(e);
-      if (el) { outline(el); send('pick', { at: +el.dataset.htSrc }); }
+      if (el) { outline(el); send('pick', { at: +el.dataset.htSrc }); if (el.localName !== 'img') colors(el, e, false); }
     }, true);
     document.documentElement.style.cursor = 'crosshair';
   } else {
@@ -228,6 +293,7 @@ function previewBridge(cfg) {
       const el = e.isTrusted && hit(e);
       if (!el) return;
       send('pick', { at: +el.dataset.htSrc, soft: true });
+      if (el.localName !== 'img' && e.detail < 2) colors(el, e, false);
       outline(el);
       clearTimeout(hide);
       hide = setTimeout(() => outline(null), 900);
@@ -236,6 +302,11 @@ function previewBridge(cfg) {
   addEventListener('message', e => {
     if (e.source !== parent || !e.data) return;
     if (e.data.type === 'edit-ok' && asked) { endEdit(); startEdit(); }
+    if (e.data.type === 'paint' && targets[e.data.index]) {
+      const { index, mode, name, color, important } = e.data, el = targets[index];
+      if (mode === 'attr') el.setAttribute(name, color);
+      else el.style.setProperty(name, color, important ? 'important' : '');
+    }
     if (e.data.type === 'shift') for (const el of document.querySelectorAll('[data-ht-src]')) if (+el.dataset.htSrc > e.data.after) el.dataset.htSrc = +el.dataset.htSrc + e.data.by;
     if (e.data.type === 'mark' && !edit) {
       const el = document.querySelector('[data-ht-src="' + e.data.at + '"]');

@@ -118,5 +118,30 @@ const HTMLSource = (() => {
     return { from, to, text: escape(text.slice(i, j)) };
   }
 
-  return { scan, problems, build, elements, imagePoint, textGaps, plain, patch };
+  // Troca que põe uma cor na tag que começa em "at": no atributo (SVG) ou no style="" dela.
+  function paint(src, at, { mode, name, important }, color) {
+    const tag = scan(src).find(t => t.start === at);
+    if (!tag) return null;
+    const re = /([^\s=\/>"']+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g, want = mode === 'attr' ? name : 'style';
+    re.lastIndex = tag.nameEnd;
+    let m, found = null;
+    while (!found && (m = re.exec(src)) && m.index < tag.end - 1) if (m[1].toLowerCase() === want) found = m;
+    const value = color + (important ? ' !important' : '');
+    if (!found) {
+      const end = tag.nameEnd + src.slice(tag.nameEnd, tag.end).replace(/\s*\/?>$/, '').length;
+      return { from: end, to: end, text: mode === 'attr' ? ` ${name}="${color}"` : ` style="${name}: ${value}"` };
+    }
+    const from = found.index, to = from + found[0].length;
+    if (mode === 'attr') return { from, to, text: `${found[1]}="${color}"` };
+    const quoted = /^["']/.test(found[2] || ''), q = quoted ? found[2][0] : '"';
+    let css = quoted ? found[2].slice(1, -1) : found[2] || '';
+    const names = name === 'background-color' ? 'background(?:-color)?' : name;
+    const all = [...css.matchAll(new RegExp(`((?:^|;)\\s*(${names})\\s*:\\s*)((?:\\([^)]*\\)|[^;(])*)`, 'gi'))].filter(d => d[2].toLowerCase() === name || !/url\(/i.test(d[3]));
+    const d = all.at(-1);
+    if (d) { const a = d.index + d[1].length; css = css.slice(0, a) + value + css.slice(a + d[3].trimEnd().length); }
+    else css = (css.trim() ? css.trim().replace(/;?$/, '; ') : '') + `${name}: ${value}`;
+    return { from, to, text: `${found[1]}=${q}${css}${q}` };
+  }
+
+  return { scan, problems, build, elements, imagePoint, textGaps, plain, patch, paint };
 })();

@@ -132,7 +132,7 @@ cm.on('cursorActivity', () => {
 let live = null, next = null, inspecting = false, ranSource = '';
 function run() {
   clearTimeout(runTimer);
-  endText();
+  endText(); closeColor();
   next?.el.remove();
   const d = doc(), m = meta(d), el = document.createElement('iframe');
   const id = uid(), me = next = { el, id, doc: d, logs: [] };
@@ -165,7 +165,9 @@ addEventListener('message', e => {
   if (d.type === 'ready') show(f);
   else if (d.type === 'log') f.logs ? f.logs.length < 500 && f.logs.push(d) : addLog(d);
   else if (d.type === 'clear') f.logs ? f.logs = [] : clearLog();
-  else if (d.type === 'scroll' && f === live) Object.assign(meta(f.doc), { x: +d.x || 0, y: +d.y || 0 });
+  else if (d.type === 'scroll' && f === live) { Object.assign(meta(f.doc), { x: +d.x || 0, y: +d.y || 0 }); $('dot').hidden = true; }
+  else if (f === live && d.type === 'color') openColor(d);
+  else if (f === live && d.type === 'press') closeColor();
   else if (f === live && d.type === 'edit') startText(d);
   else if (f === live && d.type === 'edit-text') editText(String(d.text));
   else if (f === live && d.type === 'edit-end') endText();
@@ -175,7 +177,7 @@ addEventListener('message', e => {
     if (ranSource !== doc().code) { run(); return toast('O código mudou: clique de novo no elemento'); }
     const t = HTMLSource.scan(ranSource).find(t => t.start === d.at);
     if (t) goTo(cm.posFromIndex(t.start), cm.posFromIndex(t.end), !d.soft);
-    if (d.soft && t?.name !== 'img' && !state.tip) { state.tip = true; later(); toast('Dê dois cliques num texto para editar ali mesmo'); }
+    if (d.soft && t?.name !== 'img' && state.tip !== 2) { state.tip = 2; later(); toast('Dois cliques editam um texto. Botão direito muda a cor.'); }
     if (t?.name === 'img') toast('Imagem selecionada', 'Trocar', () => $('picfile').click());
   }
 });
@@ -183,7 +185,7 @@ addEventListener('message', e => {
 let typing = null, fromPreview = false;
 const edges = /^[ \t\n\f\r]+|[ \t\n\f\r]+$/g;
 function startText({ at, index, text, pre }) {
-  endText();
+  endText(); closeColor();
   if (ranSource !== doc().code) { run(); return toast('O código mudou: dê dois cliques de novo'); }
   const want = HTMLSource.plain(String(text).replace(/&/g, '&amp;'), pre).replace(edges, '');
   const same = ([a, b]) => HTMLSource.plain(ranSource.slice(a, b), pre).replace(edges, '') === want;
@@ -207,6 +209,116 @@ function editText(text) {
   ranSource = doc().code;
   live.el.contentWindow.postMessage({ type: 'shift', after: start - 1, by: p.text.length - (p.to - p.from) }, '*');
 }
+/* ---------- Cores ---------- */
+// "tint" é a escolha em curso: itens que podem ser pintados e a cor atual em matiz, saturação, valor e opacidade.
+let tint = null, dotTimer;
+const hex2 = n => Math.round(n).toString(16).padStart(2, '0');
+function toHsv([r, g, b, a]) {
+  if (!a) return { h: 0, s: 0, v: 1, a: 1 };
+  r /= 255; g /= 255; b /= 255;
+  const v = Math.max(r, g, b), d = v - Math.min(r, g, b);
+  const h = !d ? 0 : v === r ? (g - b) / d : v === g ? 2 + (b - r) / d : 4 + (r - g) / d;
+  return { h: (h * 60 + 360) % 360, s: v ? d / v : 0, v, a: a / 255 };
+}
+function toHex({ h, s, v, a }) {
+  const f = n => { const k = (n + h / 60) % 6; return hex2(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1)))); };
+  return '#' + f(5) + f(3) + f(1) + (a < 1 ? hex2(a * 255) : '');
+}
+function parseHex(t) {
+  t = t.trim().replace(/^#/, '');
+  if (/^[\da-f]{3,4}$/i.test(t)) t = t.replace(/./g, '$&$&');
+  return /^([\da-f]{6}|[\da-f]{8})$/i.test(t) ? toHsv([0, 2, 4].map(i => parseInt(t.slice(i, i + 2), 16)).concat(t.length > 6 ? parseInt(t.slice(6), 16) || 1 : 255)) : null;
+}
+function closeColor() {
+  clearTimeout(dotTimer);
+  tint?.items.forEach(i => i.mark.clear()); tint = null;
+  $('dot').hidden = $('color').hidden = true;
+}
+function openColor({ open, x, y, items }) {
+  closeColor();
+  if (typing || !Array.isArray(items) || !items.length) return;
+  if (ranSource !== doc().code) { if (open) { run(); toast('O código mudou: clique de novo no item'); } return; }
+  const r = $('stage').getBoundingClientRect();
+  tint = {
+    id: uid(), x: r.left + x * scale, y: r.top + y * scale, on: 0,
+    items: items.map(i => ({ ...i, hsv: toHsv(i.color), mark: cm.setBookmark(cm.posFromIndex(i.at)) }))
+  };
+  if (open) return showColor();
+  const dot = $('dot'), c = items[0].color;
+  dot.style.background = `rgb(${c.slice(0, 3).map(Number)})`; dot.hidden = false;
+  dot.style.left = Math.min(innerWidth - 40, tint.x + 18) + 'px'; dot.style.top = Math.max(8, tint.y - 46) + 'px';
+  dotTimer = setTimeout(() => { $('dot').hidden = true; }, 4000);
+}
+function showColor() {
+  if (!tint) return;
+  clearTimeout(dotTimer); $('dot').hidden = true;
+  $('targets').replaceChildren(...tint.items.map((it, i) => {
+    const b = document.createElement('button');
+    b.textContent = it.label === 'Fundo atrás' ? `Fundo atrás (${it.tag})` : it.label;
+    b.onclick = () => { tint.on = i; drawColor(); reveal(); }; return b;
+  }));
+  const used = new Map();
+  for (const [c] of doc().code.matchAll(/#(?:[\da-f]{6}|[\da-f]{3})(?![\w-])/gi)) { const p = parseHex(c), k = p && toHex(p); if (k) used.set(k, (used.get(k) || 0) + 1); }
+  $('swatches').replaceChildren(...[...used].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([c]) => {
+    const b = document.createElement('button');
+    b.style.background = b.title = c; b.setAttribute('aria-label', 'Usar ' + c); b.onclick = () => setColor(parseHex(c)); return b;
+  }));
+  const box = $('color'); box.hidden = false; drawColor(); reveal();
+  const put = (v, size, max) => Math.max(8, v + 16 + size + 8 <= max ? v + 16 : v - 16 - size >= 8 ? v - 16 - size : max - size - 8) + 'px';
+  box.style.left = put(tint.x, box.offsetWidth, innerWidth);
+  box.style.top = Math.max(8, Math.min(tint.y - 40, innerHeight - box.offsetHeight - 8)) + 'px';
+  $('wheel').focus({ preventScroll: true });
+}
+function reveal() {
+  const p = tint.items[tint.on].mark.find();
+  if (p && state.view !== 'preview') goTo(p, p, false);
+}
+function drawColor() {
+  const { h, s, v, a } = tint.items[tint.on].hsv, w = $('wheel'), dot = w.firstElementChild, t = h * Math.PI / 180;
+  [...$('targets').children].forEach((b, i) => b.setAttribute('aria-pressed', i === tint.on));
+  w.style.setProperty('--dark', 1 - v);
+  dot.style.left = 50 + 50 * s * Math.sin(t) + '%'; dot.style.top = 50 - 50 * s * Math.cos(t) + '%';
+  dot.style.background = toHex({ h, s, v, a: 1 });
+  $('bright').value = v * 100; $('alpha').value = a * 100;
+  if (document.activeElement !== $('hex')) $('hex').value = toHex({ h, s, v, a });
+}
+function setColor(change) {
+  if (!tint) return;
+  const it = tint.items[tint.on], p = it.mark.find();
+  Object.assign(it.hsv, change); drawColor();
+  if (!p) return;
+  const at = cm.indexFromPos(p), color = toHex(it.hsv), c = HTMLSource.paint(ranSource, at, it, color);
+  if (!c || ranSource.slice(c.from, c.to) === c.text) return;
+  fromPreview = true;
+  // Origem com "*": arrastar no círculo vira um único passo de desfazer.
+  cm.replaceRange(c.text, cm.posFromIndex(c.from), cm.posFromIndex(c.to), `*cor-${tint.id}-${tint.on}`);
+  fromPreview = false;
+  ranSource = doc().code;
+  const win = live.el.contentWindow;
+  win.postMessage({ type: 'paint', index: tint.on, mode: it.mode, name: it.name, important: it.important, color }, '*');
+  win.postMessage({ type: 'shift', after: at, by: c.text.length - (c.to - c.from) }, '*');
+}
+$('dot').onclick = showColor;
+drag($('wheel'), e => {
+  const r = $('wheel').getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2;
+  const c = { h: (Math.atan2(x, -y) * 180 / Math.PI + 360) % 360, s: Math.min(1, Math.hypot(x, y) / (r.width / 2)) };
+  // Preto não mostra matiz: escolher no círculo clareia.
+  if (tint && tint.items[tint.on].hsv.v < .05) c.v = 1;
+  setColor(c);
+});
+$('wheel').onkeydown = e => {
+  if (!tint) return;
+  const { h, s } = tint.items[tint.on].hsv, k = e.shiftKey ? 5 : 1;
+  const c = { ArrowLeft: { h: (h + 360 - 2 * k) % 360 }, ArrowRight: { h: (h + 2 * k) % 360 }, ArrowUp: { s: Math.min(1, s + .02 * k) }, ArrowDown: { s: Math.max(0, s - .02 * k) } }[e.key];
+  if (c) { e.preventDefault(); setColor(c); }
+};
+$('bright').oninput = e => setColor({ v: e.target.value / 100 });
+$('alpha').oninput = e => setColor({ a: e.target.value / 100 });
+$('hex').oninput = e => { const c = parseHex(e.target.value); if (c) setColor(c); };
+$('hex').onblur = () => tint && drawColor();
+addEventListener('pointerdown', e => { if (!e.target.closest('#color,#dot')) closeColor(); }, true);
+addEventListener('resize', closeColor);
+
 function endText() { typing?.mark.clear(); typing = null; }
 function mark() {
   if (ranSource !== doc().code) return;
@@ -510,6 +622,7 @@ addEventListener('blur', () => menu(false));
 addEventListener('keydown', e => {
   const mod = e.ctrlKey || e.metaKey;
   if (e.key === 'Escape' && !$('newmenu').hidden) { menu(false); $('new').focus(); }
+  else if (e.key === 'Escape' && !$('color').hidden) { e.preventDefault(); e.stopPropagation(); closeColor(); }
   else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
   else if (mod && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); run(); }
   else if (e.shiftKey && e.altKey && e.code === 'KeyF') { e.preventDefault(); format(); }
