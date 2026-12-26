@@ -14,7 +14,7 @@ const DEVICES = [
 ];
 
 /* ---------- Estado ---------- */
-const fresh = i => ({ id: uid(), name: TEMPLATES[i].name, code: TEMPLATES[i].html });
+const fresh = i => ({ id: uid(), name: TEMPLATES[i].name, code: TEMPLATES[i].html, images: [] });
 let state = { docs: [fresh(1)], active: 0, view: 'split', split: 46, auto: true, w: 0, h: 0, console: false };
 const extra = new Map(); // por arquivo: histórico do editor, rolagem do resultado, arquivo em disco
 const meta = d => { if (!extra.has(d.id)) extra.set(d.id, {}); return extra.get(d.id); };
@@ -70,7 +70,7 @@ function openDoc(i) {
   m.cm ||= CodeMirror.Doc(d.code, 'htmlmixed');
   cm.swapDoc(m.cm);
   $('name').value = d.name;
-  showPos();   drawTabs(); refresh(); later(); clearLog(); run();
+  showPos(); drawImages(); drawTabs(); refresh(); later(); clearLog(); run();
 }
 function drawTabs() {
   $('tabs').replaceChildren(...state.docs.map((d, i) => {
@@ -92,11 +92,13 @@ function closeDoc(i) {
   toast(`${d.name} foi fechado`, 'Desfazer', () => { state.docs.splice(i, 0, d); openDoc(i); });
 }
 
+const size = n => n < 1024 ? n + ' B' : n < 1e6 ? (n / 1024).toFixed(1).replace('.', ',') + ' KB' : (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
 let lintTimer;
 function refresh() {
   const h = cm.historySize(), n = new Blob([doc().code]).size;
   $('undo').disabled = !h.undo; $('redo').disabled = !h.redo;
-  $('bytes').textContent = n < 1024 ? n + ' B' : (n / 1024).toFixed(1).replace('.', ',') + ' KB';
+  $('bytes').textContent = size(n + doc().images.reduce((s, i) => s + i.size * 4 / 3, 0));
+  if (!$('images').hidden) drawMissing();
   clearTimeout(lintTimer); lintTimer = setTimeout(lint, 500);
 }
 function lint() {
@@ -137,7 +139,7 @@ function run() {
   el.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-pointer-lock');
   el.allow = 'fullscreen';
   el.title = 'Resultado de ' + d.name; el.className = 'wait';
-  el.srcdoc = HTMLSource.build(d.code, bridgeScript({ id, x: m.x || 0, y: m.y || 0, inspect: inspecting }));
+  el.srcdoc = Images.embed(d, HTMLSource.build(d.code, bridgeScript({ id, x: m.x || 0, y: m.y || 0, inspect: inspecting })));
   // Se um laço infinito travar a aba, a próxima abertura começa pausada.
   store.set(RUNNING, 1);
   el.onload = () => show(me);
@@ -167,17 +169,14 @@ addEventListener('message', e => {
     if (ranSource !== doc().code) { run(); return toast('O código mudou: clique de novo no elemento'); }
     const t = HTMLSource.scan(ranSource).find(t => t.start === d.at);
     if (t) goTo(cm.posFromIndex(t.start), cm.posFromIndex(t.end), !d.soft);
+    if (t?.name === 'img') toast('Imagem selecionada', 'Trocar', () => $('picfile').click());
   }
 });
 function mark() {
   if (ranSource !== doc().code) return;
-  const at = cm.indexFromPos(cm.getCursor('from')), stack = [];
-  for (const t of HTMLSource.scan(ranSource)) {
-    if (t.start > at) break;
-    if (t.close) { if (t.end <= at) { const i = stack.findLastIndex(u => u.name === t.name); if (i >= 0) stack.length = i; } }
-    else if (t.end > at || !(t.self || /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(t.name))) stack.push(t);
-  }
-  live?.el.contentWindow.postMessage({ type: 'mark', at: stack.at(-1)?.start ?? -1 }, '*');
+  const at = cm.indexFromPos(cm.getCursor('from'));
+  const el = HTMLSource.elements(ranSource).findLast(e => e.start <= at && at < e.closeEnd);
+  live?.el.contentWindow.postMessage({ type: 'mark', at: el?.start ?? -1 }, '*');
 }
 
 /* ---------- Tamanho da tela e régua ---------- */
@@ -297,15 +296,102 @@ $('expr').onkeydown = e => {
   if (s) { e.preventDefault(); pastAt = Math.max(0, Math.min(past.length, pastAt + s)); e.target.value = past[pastAt] || ''; }
 };
 
+/* ---------- Imagens ---------- */
+function drawMissing() {
+  const list = Images.missing(doc());
+  $('missing').hidden = !list.length;
+  $('missing').textContent = `Falta anexar: ${list.slice(0, 5).join(', ')}${list.length > 5 ? ` e mais ${list.length - 5}` : ''}`;
+}
+function drawImages() {
+  const d = doc();
+  $('pics').textContent = d.images.length ? `Imagens (${d.images.length})` : 'Imagens';
+  $('piclist').replaceChildren(...d.images.map(im => {
+    const el = document.createElement('div'), img = new Image(), name = document.createElement('span'), acts = document.createElement('div');
+    el.className = 'pic'; img.src = Images.url(d, im.name); img.alt = '';
+    name.textContent = `${im.name}, ${size(im.size)}`; name.title = im.name;
+    const put = document.createElement('button'), del = document.createElement('button');
+    put.textContent = 'Inserir'; put.onclick = () => insertImages([im]);
+    del.textContent = 'Remover'; del.onclick = () => {
+      const i = d.images.indexOf(im); d.images.splice(i, 1); changed();
+      toast(`${im.name} foi removida`, 'Desfazer', () => { d.images.splice(i, 0, im); changed(); });
+    };
+    acts.append(put, del); el.append(img, name, acts); return el;
+  }));
+  drawMissing();
+}
+function changed() { drawImages(); refresh(); later(); run(); }
+
+const imageTag = im => `<img src="${Images.FOLDER}${im.name}" alt="${(im.alt || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}" style="max-width: 100%; height: auto">`;
+// Com uma <img> selecionada, troca a imagem dela; senão insere no lugar válido mais próximo do cursor.
+function insertImages(list) {
+  const src = cm.getValue(), from = cm.indexFromPos(cm.getCursor('from'));
+  let at = cm.indexFromPos(cm.getCursor('to'));
+  const old = HTMLSource.scan(src).find(t => t.name === 'img' && !t.close && t.start <= from && from < t.end);
+  cm.operation(() => {
+    if (old) {
+      const ref = ` src="${Images.FOLDER}${list[0].name}"`;
+      let tag = src.slice(old.start, old.end).replace(/\ssrcset\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, '');
+      const had = /\ssrc\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i;
+      tag = had.test(tag) ? tag.replace(had, ref) : tag.replace(/^<img/i, '$&' + ref);
+      cm.replaceRange(tag, cm.posFromIndex(old.start), cm.posFromIndex(old.end));
+      cm.setCursor(cm.posFromIndex(old.start + tag.length));
+      list = list.slice(1); at = old.start + tag.length;
+    }
+    if (list.length) {
+      at = HTMLSource.imagePoint(cm.getValue(), at);
+      const p = cm.posFromIndex(at), line = cm.getLine(p.line), pad = /^\s*/.exec(line)[0];
+      const opens = /<[a-z][^<>\/]*>$/i.test(line.slice(0, p.ch).trim()), alone = !line.slice(0, p.ch).trim(), rest = line.slice(p.ch).trim();
+      const lead = pad + (opens && !alone ? '  ' : '');
+      const text = (alone ? '' : '\n' + lead) + list.map(imageTag).join('\n' + lead);
+      cm.replaceRange(text + (rest ? '\n' + pad : ''), p);
+      cm.setCursor(cm.posFromIndex(at + text.length));
+    }
+  });
+  goTo(cm.getCursor());
+  return !!old;
+}
+async function attach(files) {
+  const d = doc(), added = [], failed = [];
+  let linked = 0, stored = true;
+  $('attach').disabled = true; $('attach').textContent = 'Anexando…';
+  for (const f of files) {
+    try {
+      const r = await Images.add(d, f);
+      stored &&= r.stored;
+      const code = Images.link(d, f.name, r.image);
+      if (code === d.code) added.push(r.image);
+      else if (d === doc()) { linked++; const p = cm.getCursor(); cm.setValue(code); cm.setCursor(p); }
+    } catch { failed.push(f.name || 'imagem'); }
+  }
+  $('attach').disabled = false; $('attach').textContent = 'Anexar imagem';
+  const swapped = added.length && d === doc() && insertImages(added);
+  if (d === doc()) changed(); else later();
+  if (failed.length) toast(`Este navegador não abre ${failed.join(', ')}. Use JPG, PNG ou WebP.`);
+  else if (!stored) toast('Imagem anexada, mas sem espaço para guardá-la: exporte antes de fechar');
+  else toast(swapped ? 'Imagem trocada' : linked ? 'Imagem ligada ao código' : added.length > 1 ? `${added.length} imagens inseridas` : 'Imagem inserida');
+}
+function setImages(on) { $('images').hidden = !on; $('pics').setAttribute('aria-expanded', on); if (on) drawMissing(); cm.refresh(); }
+$('pics').onclick = () => setImages($('images').hidden);
+$('attach').onclick = () => $('picfile').click();
+$('picfile').onchange = e => { const list = [...e.target.files]; e.target.value = ''; if (list.length) attach(list); };
+const isImage = f => f.type.startsWith('image/') || /\.(svg|heic|heif)$/i.test(f.name);
+cm.on('paste', (c, e) => {
+  const list = [...e.clipboardData?.files || []].filter(isImage);
+  if (list.length && !e.clipboardData.getData('text/plain')) { e.preventDefault(); attach(list); }
+});
+
 /* ---------- Arquivos ---------- */
 const embedded = window !== window.top;
 let downloads = null;
 if (embedded && window.claude?.use) { $('save').hidden = true; window.claude.use('downloads').then(d => { downloads = d; $('save').hidden = !d; }, () => {}); }
 async function readFile(file, handle) {
-  if (file.size > 3e6) return toast(`${file.name} passa de 3 MB`);
-  const d = { id: uid(), name: file.name, code: (await file.text()).replace(/\r\n?/g, '\n') };
+  if (file.size > 6e7) return toast(`${file.name} passa de 60 MB`);
+  const d = { id: uid(), name: file.name, code: (await file.text()).replace(/\r\n?/g, '\n'), images: [] };
+  await Images.extract(d);
+  if (d.code.length > 3e6) return toast(`${file.name} tem código demais para editar aqui`);
   meta(d).handle = handle;
   addDoc(d);
+  if (Images.missing(d).length) setImages(true);
 }
 $('open').onclick = async () => {
   if (window.showOpenFilePicker && !embedded) {
@@ -316,28 +402,30 @@ $('open').onclick = async () => {
 };
 $('file').onchange = async e => { const list = [...e.target.files]; e.target.value = ''; for (const f of list) await readFile(f); };
 async function save() {
-  const d = doc(), m = meta(d);
+  const d = doc(), m = meta(d), html = Images.embed(d), missing = Images.missing(d);
+  const done = text => toast(missing.length ? `${text}, mas falta anexar ${missing[0]}${missing.length > 1 ? ` e mais ${missing.length - 1}` : ''}` : text);
   persist();
   try {
     if (embedded && window.claude?.use) {
       if (!downloads) return toast('Aqui não dá para baixar: use Copiar');
-      await downloads.save({ filename: d.name, data: new Blob([d.code], { type: 'text/html' }) });
-      return;
+      await downloads.save({ filename: d.name, data: new Blob([html], { type: 'text/html' }) });
+      return done('Site exportado');
     }
     if (window.showSaveFilePicker && !embedded) {
       m.handle ||= await showSaveFilePicker({ suggestedName: d.name, types: [{ description: 'HTML', accept: { 'text/html': ['.html', '.htm'] } }] });
-      const w = await m.handle.createWritable(); await w.write(d.code); await w.close();
+      const w = await m.handle.createWritable(); await w.write(html); await w.close();
       d.name = $('name').value = m.handle.name; drawTabs(); later();
-      return toast(`${d.name} salvo`);
+      return done(`${d.name} exportado`);
     }
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([d.code], { type: 'text/html' })); a.download = d.name; a.click();
+    a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' })); a.download = d.name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  } catch (e) { if (e.name !== 'AbortError') toast('O arquivo não foi salvo'); }
+    done('Site exportado');
+  } catch (e) { if (e.name !== 'AbortError') toast('O site não foi exportado'); }
 }
 $('save').onclick = save;
 $('copy').onclick = async () => {
-  try { await navigator.clipboard.writeText(doc().code); toast('Código copiado'); }
+  try { await navigator.clipboard.writeText(Images.embed(doc())); toast(doc().images.length ? 'Código copiado com as imagens dentro' : 'Código copiado'); }
   catch { cm.focus(); cm.execCommand('selectAll'); toast('Código selecionado: pressione Ctrl+C'); }
 };
 let depth = 0;
@@ -349,7 +437,9 @@ addEventListener('dragover', e => { if (hasFile(e)) e.preventDefault(); }, true)
 addEventListener('drop', async e => {
   if (!hasFile(e)) return;
   e.preventDefault(); e.stopPropagation(); dropEnd();
-  for (const f of [...e.dataTransfer.files]) await readFile(f);
+  const list = [...e.dataTransfer.files], pics = list.filter(isImage);
+  for (const f of list) if (!pics.includes(f)) await readFile(f);
+  if (pics.length) attach(pics);
 }, true);
 
 /* ---------- Comandos ---------- */
@@ -390,10 +480,11 @@ addEventListener('keydown', e => {
 }, true);
 
 /* ---------- Início ---------- */
-function start(data) {
+async function start(data) {
   const saved = usable(data) ? data : store.get(KEY);
   if (usable(saved)) state = { ...state, ...saved };
   if (!state.docs[state.active]) state.active = 0;
+  const lost = await Images.load(state.docs);
   const crashed = store.get(RUNNING);
   setView(['code', 'split', 'preview'].includes(state.view) ? state.view : 'split');
   setSplit(+state.split || 46); setConsole(!!state.console); setAuto(crashed ? false : state.auto);
@@ -402,6 +493,7 @@ function start(data) {
     openDoc(state.active); run = real; store.del(RUNNING);
     toast('A última execução travou. O modo ao vivo está pausado: corrija o código e execute.', 'Executar', () => run());
   } else openDoc(state.active);
+  if (lost && !crashed) toast('Algumas imagens não estão mais neste navegador: anexe de novo');
   document.fonts?.ready.then(() => cm.refresh());
   hot?.snapshot?.(() => state);
 }

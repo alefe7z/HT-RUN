@@ -51,5 +51,38 @@ const HTMLSource = (() => {
     return out + src.slice(last);
   }
 
-  return { scan, problems, build };
+  // Elementos com início e fim, na ordem do código.
+  function elements(src) {
+    const out = [], stack = [];
+    const shut = (u, a, b) => { u.closeStart = a; u.closeEnd = b; };
+    for (const t of scan(src)) {
+      if (t.close) {
+        const i = stack.findLastIndex(u => u.name === t.name);
+        if (i >= 0) stack.splice(i).forEach((u, k) => shut(u, t.start, k ? t.start : t.end));
+      } else {
+        out.push(t);
+        if (t.self || VOID.test(t.name)) shut(t, t.end, t.end); else stack.push(t);
+      }
+    }
+    for (const u of stack) shut(u, src.length, src.length);
+    return out;
+  }
+
+  // Lugar mais próximo de "at" onde cabe uma <img>: dentro do body, fora de tags, textos, scripts e SVG.
+  const BOX = /^(html|body|div|section|main|header|footer|article|aside|nav|figure|form|td|th|li)$/;
+  function imagePoint(src, at) {
+    const els = elements(src), get = n => els.find(e => e.name === n), body = get('body'), head = get('head'), html = get('html');
+    const doctype = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i.exec(src);
+    const lo = body ? body.end : head ? head.closeEnd : html ? html.end : doctype ? doctype[0].length : 0;
+    at = Math.min(Math.max(at, lo), (body || html)?.closeStart ?? src.length);
+    for (const e of els) {
+      if (e.start >= at || e.closeEnd <= at) continue;
+      if (!BOX.test(e.name)) { at = e.closeEnd; break; }
+      at = Math.min(Math.max(at, e.end), e.closeStart);
+    }
+    for (const m of src.matchAll(/<!--[\s\S]*?-->/g)) if (m.index < at && at < m.index + m[0].length) at = m.index + m[0].length;
+    return at;
+  }
+
+  return { scan, problems, build, elements, imagePoint };
 })();

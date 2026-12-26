@@ -7,14 +7,16 @@ Editor e visualizador de HTML ao vivo. Abra `index.html` no navegador: não há 
 - **Inspecionar**: destaca os elementos sob o mouse e pausa os cliques da página; mover o cursor no código destaca o elemento.
 - Para isso, o resultado (nunca o seu arquivo) recebe atributos `data-ht-src` nas tags.
 - **Régua**: arraste para testar larguras, ou escolha celular, tablet ou desktop.
+- **Imagens**: anexe, arraste ou cole; clique numa imagem do resultado para trocá-la. No código ela aparece como `imagens/nome.webp`. Fotos acima de 500 KB são reduzidas (até 2000 px).
+- **Exportar**: gera um único HTML com as imagens embutidas, pronto para publicar. Ao abrir esse arquivo de novo, as imagens voltam para a lista.
 - **Console**: mensagens, erros com link para a linha e avaliação de expressões.
-- Vários arquivos em abas, abrir por arrastar e soltar, salvar, formatar, localizar e substituir, autocompletar.
-- O trabalho fica guardado no navegador (localStorage).
+- Vários arquivos em abas, abrir por arrastar e soltar, formatar, localizar e substituir, autocompletar.
+- O trabalho fica guardado no navegador (localStorage; imagens no IndexedDB).
 
 | Atalho | Ação |
 | --- | --- |
 | Ctrl+Enter | Executar |
-| Ctrl+S | Salvar arquivo |
+| Ctrl+S | Exportar o site |
 | Shift+Alt+F | Formatar |
 | Ctrl+F / Ctrl+H | Localizar / substituir |
 | Ctrl+G | Ir para a linha |
@@ -28,4 +30,4 @@ O código editado roda num iframe isolado (`sandbox` sem `allow-same-origin`): n
 
 ## Arquivos
 
-`app.js` (interface), `bridge.js` (código injetado no resultado), `html.js` (leitura das tags), `templates.js` (modelos), `vendor/` (CodeMirror 5 e js-beautify, licença MIT).
+`app.js` (interface), `bridge.js` (código injetado no resultado), `html.js` (leitura das tags), `images.js` (imagens), `templates.js` (modelos), `vendor/` (CodeMirror 5 e js-beautify, licença MIT).
