@@ -251,7 +251,7 @@ function openColor({ open, x, y, items }) {
 }
 function showColor() {
   if (!tint) return;
-  clearTimeout(dotTimer); $('dot').hidden = true;
+  clearTimeout(dotTimer); $('dot').hidden = $('toast').hidden = true;
   $('targets').replaceChildren(...tint.items.map((it, i) => {
     const b = document.createElement('button');
     b.textContent = it.label === 'Fundo atrás' ? `Fundo atrás (${it.tag})` : it.label;
