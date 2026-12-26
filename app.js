@@ -1,0 +1,408 @@
+{
+const $ = id => document.getElementById(id);
+const KEY = 'htrun.v1', RUNNING = 'htrun.running';
+const hot = window.claude?.hot;
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
+  del(k) { try { localStorage.removeItem(k); } catch {} }
+};
+const uid = () => Math.random().toString(36).slice(2, 10);
+const DEVICES = [
+  ['Livre', 0, 0], ['Celular pequeno', 360, 640], ['Celular', 390, 844], ['Celular deitado', 844, 390],
+  ['Tablet', 768, 1024], ['Tablet deitado', 1024, 768], ['Notebook', 1366, 768], ['Desktop', 1920, 1080]
+];
+
+/* ---------- Estado ---------- */
+const fresh = i => ({ id: uid(), name: TEMPLATES[i].name, code: TEMPLATES[i].html });
+let state = { docs: [fresh(1)], active: 0, view: 'split', split: 46, auto: true, w: 0, h: 0, console: false };
+const extra = new Map(); // por arquivo: histórico do editor, rolagem do resultado, arquivo em disco
+const meta = d => { if (!extra.has(d.id)) extra.set(d.id, {}); return extra.get(d.id); };
+const doc = () => state.docs[state.active];
+const usable = s => s && Array.isArray(s.docs) && s.docs.length && s.docs.every(d => typeof d.code === 'string');
+
+let saveTimer;
+function persist() {
+  clearTimeout(saveTimer);
+  $('saved').textContent = store.set(KEY, state) ? 'Guardado neste navegador' : 'Sem espaço para guardar: salve o arquivo';
+}
+const later = () => { clearTimeout(saveTimer); saveTimer = setTimeout(persist, 250); };
+addEventListener('pagehide', () => { persist(); store.del(RUNNING); });
+
+/* ---------- Avisos ---------- */
+let toastTimer;
+function toast(text, label, action) {
+  const [span, btn] = $('toast').children;
+  span.textContent = text; btn.textContent = label || '';
+  btn.onclick = () => { $('toast').hidden = true; action?.(); };
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, label ? 8000 : 2600);
+}
+
+/* ---------- Editor ---------- */
+const cm = CodeMirror($('editor'), {
+  mode: 'htmlmixed', lineNumbers: true, lineWrapping: true, tabSize: 2, indentUnit: 2,
+  autoCloseBrackets: true, autoCloseTags: true, matchBrackets: true, matchTags: { bothTags: true },
+  styleActiveLine: true, foldGutter: true, gutters: ['CodeMirror-linenumbers', 'CodeMirror-foldgutter'],
+  hintOptions: { completeSingle: false },
+  phrases: {
+    'Search:': 'Localizar:', '(Use /re/ syntax for regexp search)': '(use /expressão/ para regex)',
+    'Replace?': 'Substituir?', 'Replace:': 'Substituir:', 'Replace all:': 'Substituir tudo:', 'With:': 'Por:',
+    'Yes': 'Sim', 'No': 'Não', 'All': 'Todos', 'Stop': 'Parar', 'Jump to line:': 'Ir para a linha:',
+    '(Use line:column or scroll% syntax)': '(linha ou linha:coluna)'
+  },
+  extraKeys: {
+    Tab: c => c.somethingSelected() ? c.indentSelection('add') : c.replaceSelection('  ', 'end'),
+    'Shift-Tab': c => c.indentSelection('subtract'),
+    // Tab indenta; Esc devolve o Tab à navegação por teclado.
+    Esc: c => { if (c.getOption('fullScreen')) return; c.getInputField().blur(); $('name').focus(); },
+    'Ctrl-Space': 'autocomplete', 'Ctrl-/': 'toggleComment', 'Cmd-/': 'toggleComment',
+    'Ctrl-F': 'findPersistent', 'Cmd-F': 'findPersistent', 'Ctrl-H': 'replace', 'Ctrl-G': 'jumpToLine'
+  }
+});
+cm.on('inputRead', (c, ch) => { if (ch.origin === '+input' && /^[<]$/.test(ch.text[0]) && !c.state.completionActive) c.showHint(); });
+
+const showPos = () => { const p = cm.getCursor(); $('pos').textContent = `Lin ${p.line + 1}, Col ${p.ch + 1}`; };
+function openDoc(i) {
+  state.active = i;
+  const d = doc(), m = meta(d);
+  m.cm ||= CodeMirror.Doc(d.code, 'htmlmixed');
+  cm.swapDoc(m.cm);
+  $('name').value = d.name;
+  showPos();   drawTabs(); refresh(); later(); clearLog(); run();
+}
+function drawTabs() {
+  $('tabs').replaceChildren(...state.docs.map((d, i) => {
+    const el = document.createElement('div'), a = document.createElement('button'), x = document.createElement('button');
+    el.className = i === state.active ? 'tab on' : 'tab';
+    a.textContent = a.title = d.name; a.onclick = () => i !== state.active && openDoc(i);
+    if (i === state.active) a.setAttribute('aria-current', 'true');
+    x.textContent = '×'; x.setAttribute('aria-label', 'Fechar ' + d.name); x.onclick = () => closeDoc(i);
+    el.append(a, x); return el;
+  }));
+  $('tabs').children[state.active].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function addDoc(d) { state.docs.push(d); openDoc(state.docs.length - 1); }
+function closeDoc(i) {
+  const [d] = state.docs.splice(i, 1);
+  const blank = !state.docs.length;
+  if (blank) state.docs.push(fresh(0));
+  openDoc(blank ? 0 : i < state.active || state.active >= state.docs.length ? Math.max(0, state.active - 1) : state.active);
+  toast(`${d.name} foi fechado`, 'Desfazer', () => { state.docs.splice(i, 0, d); openDoc(i); });
+}
+
+let lintTimer;
+function refresh() {
+  const h = cm.historySize(), n = new Blob([doc().code]).size;
+  $('undo').disabled = !h.undo; $('redo').disabled = !h.redo;
+  $('bytes').textContent = n < 1024 ? n + ' B' : (n / 1024).toFixed(1).replace('.', ',') + ' KB';
+  clearTimeout(lintTimer); lintTimer = setTimeout(lint, 500);
+}
+function lint() {
+  const list = HTMLSource.problems(doc().code), b = $('problems');
+  b.hidden = !list.length;
+  if (!list.length) return;
+  const at = cm.posFromIndex(list[0].at);
+  b.textContent = `Linha ${at.line + 1}: ${list[0].text}` + (list.length > 1 ? ` (mais ${list.length - 1})` : '');
+  b.onclick = () => goTo(at);
+}
+function goTo(from, to) {
+  if (state.view === 'preview') setView('split');
+  cm.setSelection(from, to || from); cm.scrollIntoView(from, 120); cm.focus();
+  const line = cm.addLineClass(from.line, 'wrap', 'flash');
+  setTimeout(() => cm.removeLineClass(line, 'wrap', 'flash'), 900);
+}
+
+let runTimer;
+cm.on('changes', () => {
+  doc().code = cm.getValue(); refresh(); later();
+  clearTimeout(runTimer);
+  if (state.auto) runTimer = setTimeout(run, 350);
+});
+cm.on('cursorActivity', () => {
+  showPos();
+  if (inspecting) mark();
+});
+
+/* ---------- Resultado ---------- */
+let live = null, next = null, inspecting = false, ranSource = '';
+function run() {
+  clearTimeout(runTimer);
+  next?.el.remove();
+  const d = doc(), m = meta(d), el = document.createElement('iframe');
+  const id = uid(), me = next = { el, id, doc: d, logs: [] };
+  ranSource = d.code;
+  // Sem allow-same-origin: o código editado não alcança este editor nem o que ele guarda.
+  el.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-pointer-lock');
+  el.allow = 'fullscreen';
+  el.title = 'Resultado de ' + d.name; el.className = 'wait';
+  el.srcdoc = HTMLSource.build(d.code, bridgeScript({ id, x: m.x || 0, y: m.y || 0, inspect: inspecting }), inspecting);
+  // Se um laço infinito travar a aba, a próxima abertura começa pausada.
+  store.set(RUNNING, 1);
+  el.onload = () => show(me);
+  me.timer = setTimeout(() => show(me), 1500);
+  $('stage').append(el);
+  layout();
+}
+function show(f) {
+  clearTimeout(f.timer);
+  if (f !== next) return;
+  next = null;
+  live?.el.remove(); live = f;
+  f.el.className = '';
+  clearLog(); f.logs.forEach(addLog); f.logs = null;
+  store.del(RUNNING);
+  if (inspecting) mark();
+}
+addEventListener('message', e => {
+  const f = [live, next].find(f => f && e.source === f.el.contentWindow), d = e.data;
+  if (!f || !d || d.htrun !== f.id) return;
+  if (d.type === 'ready') show(f);
+  else if (d.type === 'log') f.logs ? f.logs.length < 500 && f.logs.push(d) : addLog(d);
+  else if (d.type === 'clear') f.logs ? f.logs = [] : clearLog();
+  else if (d.type === 'scroll' && f === live) Object.assign(meta(f.doc), { x: +d.x || 0, y: +d.y || 0 });
+  else if (d.type === 'pick' && f === live) {
+    if (ranSource !== doc().code) { run(); return toast('O código mudou: clique de novo no elemento'); }
+    const t = HTMLSource.scan(ranSource).find(t => t.start === d.at);
+    if (t) goTo(cm.posFromIndex(t.start), cm.posFromIndex(t.end));
+  }
+});
+function mark() {
+  if (ranSource !== doc().code) return;
+  const at = cm.indexFromPos(cm.getCursor('from')), stack = [];
+  for (const t of HTMLSource.scan(ranSource)) {
+    if (t.start > at) break;
+    if (t.close) { if (t.end <= at) { const i = stack.findLastIndex(u => u.name === t.name); if (i >= 0) stack.length = i; } }
+    else if (t.end > at || !(t.self || /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(t.name))) stack.push(t);
+  }
+  live?.el.contentWindow.postMessage({ type: 'mark', at: stack.at(-1)?.start ?? -1 }, '*');
+}
+
+/* ---------- Tamanho da tela e régua ---------- */
+let scale = 1;
+function layout() {
+  const W = $('stage').clientWidth, H = $('stage').clientHeight;
+  if (!W) return;
+  const w = state.w || W;
+  scale = Math.min(1, W / w);
+  const h = Math.round(state.h ? Math.min(state.h, H / scale) : H / scale);
+  for (const f of [live, next]) if (f) Object.assign(f.el.style, { width: w + 'px', height: h + 'px', transform: scale < 1 ? `scale(${scale})` : '' });
+  if (document.activeElement !== $('w')) $('w').value = Math.round(w);
+  $('zoom').textContent = scale < 1 ? Math.round(scale * 100) + '%' : '';
+  const k = DEVICES.findIndex(d => d[1] === state.w && d[2] === state.h);
+  $('device').value = k < 0 ? 'x' : k;
+  $('device').lastElementChild.hidden = k >= 0;
+  $('ruler').lastElementChild.style.left = w * scale + 'px';
+  $('ruler').setAttribute('aria-valuenow', Math.round(w)); $('ruler').setAttribute('aria-valuemax', 3840);
+  const R = $('ruler').clientHeight, big = scale < .5 ? 200 : 100;
+  let out = '';
+  for (let x = 0; x * scale <= W; x += big / 10) {
+    const px = Math.round(x * scale) + .5, major = x % big === 0;
+    out += `<path d="M${px} ${R}v-${major ? 12 : x % (big / 2) ? 4 : 8}"/>`;
+    if (major && x && px < W - 30) out += `<text x="${px}" y="${R - 17}" text-anchor="middle">${x}</text>`;
+  }
+  $('ruler').firstElementChild.innerHTML = out;
+}
+function setSize(w, h = 0) { state.w = w && Math.round(Math.min(3840, Math.max(240, w))); state.h = h; layout(); later(); }
+$('device').innerHTML = DEVICES.map((d, i) => `<option value="${i}">${d[0]}${d[1] ? ` ${d[1]}×${d[2]}` : ''}</option>`).join('') + '<option value="x">Personalizado</option>';
+$('device').onchange = e => { const d = DEVICES[e.target.value]; if (d) setSize(d[1], d[2]); };
+$('w').onchange = e => setSize(+e.target.value || 0);
+$('w').onblur = layout;
+const stageRO = new ResizeObserver(layout); stageRO.observe($('stage'));
+
+function drag(el, move) {
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault(); el.focus(); el.setPointerCapture(e.pointerId); document.body.classList.add('dragging'); move(e);
+    el.onpointermove = move;
+    el.onlostpointercapture = () => { el.onpointermove = null; document.body.classList.remove('dragging'); };
+  });
+}
+drag($('ruler'), e => {
+  const r = $('ruler').getBoundingClientRect(), x = e.clientX - r.left;
+  // Encostar na borda direita volta à largura livre.
+  setSize(x >= r.width - 4 && scale === 1 ? 0 : x / scale);
+});
+$('ruler').onkeydown = e => {
+  const s = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (s) { e.preventDefault(); setSize((state.w || $('stage').clientWidth) + s * (e.shiftKey ? 50 : 10)); }
+};
+
+/* ---------- Painéis ---------- */
+const stacked = matchMedia('(max-width:820px)');
+function setSplit(p) {
+  state.split = Math.min(85, Math.max(15, p));
+  document.body.style.setProperty('--split', state.split + '%');
+  $('split').setAttribute('aria-valuenow', Math.round(state.split));
+  cm.refresh(); later();
+}
+drag($('split'), e => {
+  const r = $('main').getBoundingClientRect();
+  setSplit(stacked.matches ? (r.bottom - e.clientY) / r.height * 100 : (e.clientX - r.left) / r.width * 100);
+});
+$('split').onkeydown = e => {
+  const s = { ArrowLeft: -2, ArrowRight: 2, ArrowUp: 2, ArrowDown: -2 }[e.key];
+  if (s) { e.preventDefault(); setSplit(state.split + s); }
+};
+$('split').ondblclick = () => setSplit(50);
+function setView(v) {
+  state.view = document.body.dataset.view = v;
+  document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === v));
+  cm.refresh(); layout(); later();
+}
+document.querySelectorAll('.seg button').forEach(b => { b.onclick = () => setView(b.dataset.view); });
+
+/* ---------- Console ---------- */
+let errors = 0, count = 0, last = null;
+function badge() {
+  $('toggle').textContent = errors ? `Console: ${errors} ${errors === 1 ? 'erro' : 'erros'}` : count ? `Console (${count})` : 'Console';
+  $('toggle').className = errors ? 'bad' : '';
+}
+function clearLog() { $('log').replaceChildren(); errors = count = 0; last = null; badge(); }
+function addLog({ level, text, line }) {
+  const box = $('log'), end = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+  level = ['error', 'warn', 'in'].includes(level) ? level : 'log'; text = String(text); line = +line || 0;
+  if (level !== 'in') count++;
+  if (level === 'error') errors++;
+  if (last && last.level === level && last.text === text && last.line === line) last.badge.textContent = '×' + ++last.n;
+  else {
+    const row = document.createElement('div'), pre = document.createElement('pre'), n = document.createElement('span');
+    row.className = level; pre.textContent = text; row.append(pre, n);
+    if (line && line <= cm.lineCount()) {
+      const b = document.createElement('button');
+      b.textContent = 'linha ' + line; b.onclick = () => goTo({ line: Math.min(line, cm.lineCount()) - 1, ch: 0 });
+      row.append(b);
+    }
+    box.append(row); last = { level, text, line, n: 1, badge: n };
+    if (box.childElementCount > 500) box.firstChild.remove();
+  }
+  if (end) box.scrollTop = box.scrollHeight;
+  badge();
+}
+function setConsole(on) { state.console = on; $('console').hidden = !on; $('toggle').setAttribute('aria-expanded', on); later(); }
+$('toggle').onclick = () => { if (state.view === 'code') { setView('split'); setConsole(true); } else setConsole(!state.console); };
+$('clear').onclick = clearLog;
+const past = []; let pastAt = 0;
+$('eval').onsubmit = e => {
+  e.preventDefault();
+  const code = $('expr').value.trim();
+  if (!code || !live) return;
+  past.push(code); pastAt = past.length; $('expr').value = '';
+  addLog({ level: 'in', text: '> ' + code });
+  live.el.contentWindow.postMessage({ type: 'eval', code }, '*');
+};
+$('expr').onkeydown = e => {
+  const s = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+  if (s) { e.preventDefault(); pastAt = Math.max(0, Math.min(past.length, pastAt + s)); e.target.value = past[pastAt] || ''; }
+};
+
+/* ---------- Arquivos ---------- */
+const embedded = window !== window.top;
+let downloads = null;
+if (embedded && window.claude?.use) { $('save').hidden = true; window.claude.use('downloads').then(d => { downloads = d; $('save').hidden = !d; }, () => {}); }
+async function readFile(file, handle) {
+  if (file.size > 3e6) return toast(`${file.name} passa de 3 MB`);
+  const d = { id: uid(), name: file.name, code: (await file.text()).replace(/\r\n?/g, '\n') };
+  meta(d).handle = handle;
+  addDoc(d);
+}
+$('open').onclick = async () => {
+  if (window.showOpenFilePicker && !embedded) {
+    try {
+      for (const h of await showOpenFilePicker({ multiple: true, types: [{ description: 'HTML', accept: { 'text/html': ['.html', '.htm'] } }] })) await readFile(await h.getFile(), h);
+    } catch (e) { if (e.name !== 'AbortError') $('file').click(); }
+  } else $('file').click();
+};
+$('file').onchange = async e => { const list = [...e.target.files]; e.target.value = ''; for (const f of list) await readFile(f); };
+async function save() {
+  const d = doc(), m = meta(d);
+  persist();
+  try {
+    if (embedded && window.claude?.use) {
+      if (!downloads) return toast('Aqui não dá para baixar: use Copiar');
+      await downloads.save({ filename: d.name, data: new Blob([d.code], { type: 'text/html' }) });
+      return;
+    }
+    if (window.showSaveFilePicker && !embedded) {
+      m.handle ||= await showSaveFilePicker({ suggestedName: d.name, types: [{ description: 'HTML', accept: { 'text/html': ['.html', '.htm'] } }] });
+      const w = await m.handle.createWritable(); await w.write(d.code); await w.close();
+      d.name = $('name').value = m.handle.name; drawTabs(); later();
+      return toast(`${d.name} salvo`);
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([d.code], { type: 'text/html' })); a.download = d.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (e) { if (e.name !== 'AbortError') toast('O arquivo não foi salvo'); }
+}
+$('save').onclick = save;
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(doc().code); toast('Código copiado'); }
+  catch { cm.focus(); cm.execCommand('selectAll'); toast('Código selecionado: pressione Ctrl+C'); }
+};
+let depth = 0;
+const hasFile = e => e.dataTransfer?.types.includes('Files');
+addEventListener('dragenter', e => { if (hasFile(e)) { depth++; $('drop').hidden = false; document.body.classList.add('dragging'); } });
+const dropEnd = () => { depth = 0; $('drop').hidden = true; document.body.classList.remove('dragging'); };
+addEventListener('dragleave', e => { if (hasFile(e) && --depth <= 0) dropEnd(); });
+addEventListener('dragover', e => { if (hasFile(e)) e.preventDefault(); }, true);
+addEventListener('drop', async e => {
+  if (!hasFile(e)) return;
+  e.preventDefault(); e.stopPropagation(); dropEnd();
+  for (const f of [...e.dataTransfer.files]) await readFile(f);
+}, true);
+
+/* ---------- Comandos ---------- */
+$('name').onchange = e => {
+  const v = e.target.value.trim().replace(/[\\/:*?"<>|]/g, '-') || 'pagina.html';
+  doc().name = e.target.value = /\.\w+$/.test(v) ? v : v + '.html';
+  meta(doc()).handle = null; // nome novo, arquivo novo
+  drawTabs(); later();
+};
+$('undo').onclick = () => cm.undo();
+$('redo').onclick = () => cm.redo();
+$('find').onclick = () => { cm.focus(); cm.execCommand('findPersistent'); };
+function format() {
+  const out = html_beautify(cm.getValue(), { indent_size: 2, wrap_line_length: 0, max_preserve_newlines: 2, end_with_newline: true, extra_liners: [] });
+  if (out === cm.getValue()) return toast('Já está formatado');
+  const p = cm.getCursor(), s = cm.getScrollInfo();
+  cm.operation(() => { cm.replaceRange(out, { line: 0, ch: 0 }, { line: cm.lastLine() }, 'format'); cm.setCursor(p); });
+  cm.scrollTo(s.left, s.top); toast('Código formatado');
+}
+$('format').onclick = format;
+$('run').onclick = run;
+function setAuto(on) { state.auto = on; $('auto').setAttribute('aria-pressed', on); later(); }
+$('auto').onclick = () => { setAuto(!state.auto); if (state.auto) run(); };
+$('inspect').onclick = () => { inspecting = !inspecting; $('inspect').setAttribute('aria-pressed', inspecting); run(); };
+
+$('newmenu').innerHTML = TEMPLATES.map((t, i) => `<button data-i="${i}">${t.label}</button>`).join('');
+const menu = on => { $('newmenu').hidden = !on; $('new').setAttribute('aria-expanded', on); };
+$('new').onclick = () => menu($('newmenu').hidden);
+$('newmenu').onclick = e => { if (e.target.dataset.i) { menu(false); addDoc(fresh(+e.target.dataset.i)); } };
+addEventListener('pointerdown', e => { if (!e.target.closest('.menu')) menu(false); });
+addEventListener('blur', () => menu(false));
+addEventListener('keydown', e => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (e.key === 'Escape' && !$('newmenu').hidden) { menu(false); $('new').focus(); }
+  else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+  else if (mod && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); run(); }
+  else if (e.shiftKey && e.altKey && e.code === 'KeyF') { e.preventDefault(); format(); }
+}, true);
+
+/* ---------- Início ---------- */
+function start(data) {
+  const saved = usable(data) ? data : store.get(KEY);
+  if (usable(saved)) state = { ...state, ...saved };
+  if (!state.docs[state.active]) state.active = 0;
+  const crashed = store.get(RUNNING);
+  setView(['code', 'split', 'preview'].includes(state.view) ? state.view : 'split');
+  setSplit(+state.split || 46); setConsole(!!state.console); setAuto(crashed ? false : state.auto);
+  if (crashed) {
+    const real = run; run = () => {};
+    openDoc(state.active); run = real; store.del(RUNNING);
+    toast('A última execução travou. O modo ao vivo está pausado: corrija o código e execute.', 'Executar', () => run());
+  } else openDoc(state.active);
+  document.fonts?.ready.then(() => cm.refresh());
+  hot?.snapshot?.(() => state);
+}
+hot?.ready ? hot.ready(start) : start(hot?.data);
+}

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>HT-RUN editor HTML</title>
+<meta name="claude:search" content="Editor e visualizador de HTML ao vivo, em português. A pessoa escreve ou abre um arquivo HTML, com CSS e JavaScript, e vê o resultado atualizar ao lado; testa larguras de tela arrastando uma régua, clica num elemento para achar seu código e lê o console. Visual em alumínio claro ou preto com ponteiro laranja. Também chamado de playground de código, no estilo do CodePen ou JSFiddle.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23ff4f00'/%3E%3Cpath d='M5 3l7 5-7 5z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="vendor/codemirror/codemirror.css">
+<link rel="stylesheet" href="vendor/codemirror/show-hint.css">
+<link rel="stylesheet" href="vendor/codemirror/foldgutter.css">
+<link rel="stylesheet" href="vendor/codemirror/dialog.css">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&family=Geist+Mono&display=swap" media="print" onload="this.media='all'">
+</head>
+<body data-view="split">
+<header>
+  <h1>HT-RUN</h1>
+  <nav id="tabs" aria-label="Arquivos abertos"></nav>
+  <div class="menu">
+    <button id="new" aria-expanded="false" aria-controls="newmenu">Novo</button>
+    <div id="newmenu" hidden></div>
+  </div>
+  <button id="open">Abrir</button>
+  <input type="file" id="file" accept=".html,.htm,.svg,.txt,text/html" multiple hidden>
+  <div class="seg" role="group" aria-label="Painéis visíveis">
+    <button data-view="code">Código</button><button data-view="split">Ambos</button><button data-view="preview">Resultado</button>
+  </div>
+</header>
+
+<main id="main">
+  <section id="code" aria-label="Código">
+    <div class="bar">
+      <input id="name" aria-label="Nome do arquivo" spellcheck="false" autocomplete="off">
+      <span class="tools">
+        <button id="undo" title="Desfazer (Ctrl+Z)">Desfazer</button>
+        <button id="redo" title="Refazer (Ctrl+Y)">Refazer</button>
+        <button id="find" title="Localizar (Ctrl+F)">Localizar</button>
+        <button id="format" title="Formatar (Shift+Alt+F)">Formatar</button>
+        <button id="copy">Copiar</button>
+        <button id="save" title="Salvar arquivo (Ctrl+S)">Salvar</button>
+      </span>
+    </div>
+    <div id="editor"></div>
+  </section>
+
+  <div id="split" role="separator" tabindex="0" aria-label="Redimensionar painéis" aria-valuemin="15" aria-valuemax="85"></div>
+
+  <section id="preview" aria-label="Resultado">
+    <div class="bar">
+      <select id="device" aria-label="Tamanho da tela"></select>
+      <span class="size"><input id="w" type="number" min="240" max="3840" aria-label="Largura em pixels"> px <span id="zoom"></span></span>
+      <span class="tools">
+        <button id="inspect" aria-pressed="false" title="Clique num elemento do resultado para achar seu código">Inspecionar</button>
+        <button id="auto" aria-pressed="true" title="Atualizar enquanto digita">Ao vivo</button>
+        <button id="run" title="Executar (Ctrl+Enter)">Executar</button>
+      </span>
+    </div>
+    <div id="ruler" role="slider" tabindex="0" aria-label="Largura da tela" aria-valuemin="240"><svg aria-hidden="true"></svg><i></i></div>
+    <div id="stage"></div>
+    <div id="console" hidden>
+      <div class="bar"><b>Console</b><span class="tools"><button id="clear">Limpar</button></span></div>
+      <div id="log" role="log"></div>
+      <form id="eval"><label for="expr">&gt;</label><input id="expr" placeholder="Avaliar uma expressão na página" autocomplete="off" autocapitalize="off" spellcheck="false"></form>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <button id="toggle" aria-expanded="false" aria-controls="console">Console</button>
+  <button id="problems" hidden></button>
+  <span id="pos"></span><span id="bytes"></span><span id="saved" role="status"></span>
+</footer>
+<div id="toast" role="status" hidden><span></span><button></button></div>
+<div id="drop" hidden>Solte o arquivo HTML para abrir</div>
+
+<script src="vendor/codemirror/codemirror.js"></script>
+<script src="vendor/codemirror/xml.js"></script>
+<script src="vendor/codemirror/css.js"></script>
+<script src="vendor/codemirror/javascript.js"></script>
+<script src="vendor/codemirror/htmlmixed.js"></script>
+<script src="vendor/codemirror/xml-fold.js"></script>
+<script src="vendor/codemirror/closebrackets.js"></script>
+<script src="vendor/codemirror/closetag.js"></script>
+<script src="vendor/codemirror/matchbrackets.js"></script>
+<script src="vendor/codemirror/matchtags.js"></script>
+<script src="vendor/codemirror/foldcode.js"></script>
+<script src="vendor/codemirror/foldgutter.js"></script>
+<script src="vendor/codemirror/brace-fold.js"></script>
+<script src="vendor/codemirror/comment-fold.js"></script>
+<script src="vendor/codemirror/show-hint.js"></script>
+<script src="vendor/codemirror/xml-hint.js"></script>
+<script src="vendor/codemirror/html-hint.js"></script>
+<script src="vendor/codemirror/css-hint.js"></script>
+<script src="vendor/codemirror/javascript-hint.js"></script>
+<script src="vendor/codemirror/dialog.js"></script>
+<script src="vendor/codemirror/searchcursor.js"></script>
+<script src="vendor/codemirror/search.js"></script>
+<script src="vendor/codemirror/jump-to-line.js"></script>
+<script src="vendor/codemirror/comment.js"></script>
+<script src="vendor/codemirror/active-line.js"></script>
+<script src="vendor/js-beautify/beautify.js"></script>
+<script src="vendor/js-beautify/beautify-css.js"></script>
+<script src="vendor/js-beautify/beautify-html.js"></script>
+<script src="templates.js"></script>
+<script src="html.js"></script>
+<script src="bridge.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
