@@ -37,7 +37,7 @@ function toast(text, label, action) {
   btn.onclick = () => { $('toast').hidden = true; action?.(); };
   $('toast').hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').hidden = true; }, label ? 8000 : 2600);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, label ? 8000 : Math.max(2600, text.length * 60));
 }
 
 /* ---------- Editor ---------- */
@@ -124,7 +124,7 @@ cm.on('changes', () => {
   if (state.auto) runTimer = setTimeout(run, 350);
 });
 cm.on('cursorActivity', () => {
-  showPos();
+  showPos(); drawTarget();
   if (inspecting) mark();
 });
 
@@ -564,6 +564,52 @@ cm.on('paste', (c, e) => {
   if (list.length && !e.clipboardData.getData('text/plain')) { e.preventDefault(); attach(list); }
 });
 
+/* ---------- Pedidos em texto ---------- */
+let whole = false;
+// O item em que o cursor está, se for parte visível da página.
+function targetItem() {
+  const src = cm.getValue(), at = cm.indexFromPos(cm.getCursor('from'));
+  if (whole) return null;
+  const inside = HTMLSource.elements(src).filter(e => e.start <= at && at < e.closeEnd);
+  const e = inside.at(-1);
+  if (!e || !inside.some(x => x.name === 'body') || inside.some(x => /^(script|style|head)$/.test(x.name)) || e.name === 'body') return null;
+  return { at: e.start, name: e.name };
+}
+let targetTimer;
+function drawTarget() {
+  whole = false;
+  clearTimeout(targetTimer);
+  targetTimer = setTimeout(() => { const t = targetItem(); $('target').hidden = !t; $('target').textContent = t ? `em <${t.name}> ×` : ''; }, 80);
+}
+$('target').onclick = () => { whole = true; $('target').hidden = true; $('request').focus(); };
+$('request').oninput = e => { state.request = e.target.value; later(); };
+
+// Troca só a parte que mudou, num único passo de desfazer.
+function applyCode(code) {
+  const old = cm.getValue();
+  if (old === code) return false;
+  let a = 0, b = 0;
+  const max = Math.min(old.length, code.length);
+  while (a < max && old[a] === code[a]) a++;
+  while (b < max - a && old[old.length - 1 - b] === code[code.length - 1 - b]) b++;
+  const from = cm.posFromIndex(a);
+  cm.replaceRange(code.slice(a, code.length - b), from, cm.posFromIndex(old.length - b), 'pedido');
+  cm.scrollIntoView(from, 120);
+  run();
+  return true;
+}
+$('ask').onsubmit = e => {
+  e.preventDefault();
+  const text = $('request').value.trim(), d = doc();
+  if (!text) return $('request').focus();
+  try {
+    const done = Motor.run(d.code, text, targetItem()?.at ?? null);
+    if (!applyCode(done.code)) throw new Error('Nada precisou mudar.');
+    $('request').value = state.request = ''; later();
+    toast(done.summary, 'Desfazer', () => { if (d === doc()) cm.undo(); });
+  } catch (x) { toast(x.message); }
+};
+
 /* ---------- Arquivos ---------- */
 const embedded = window !== window.top;
 let downloads = null;
@@ -669,6 +715,7 @@ async function start(data) {
   const saved = usable(data) ? data : store.get(KEY);
   if (usable(saved)) state = { ...state, ...saved };
   if (!state.docs[state.active]) state.active = 0;
+  $('request').value = state.request || '';
   const lost = await Images.load(state.docs);
   const crashed = store.get(RUNNING);
   setView(['code', 'split', 'preview'].includes(state.view) ? state.view : 'split');

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>HT-RUN editor HTML</title>
-<meta name="claude:search" content="Editor e visualizador de HTML ao vivo, em português. A pessoa escreve ou abre um arquivo HTML, com CSS e JavaScript, e vê o resultado atualizar ao lado; testa larguras de tela arrastando uma régua, clica num elemento para ver seu código, dá dois cliques num texto para editá-lo, muda cores num círculo, arrasta elementos lê o console, anexa imagens e exporta o site num arquivo só. Visual em alumínio claro ou preto com ponteiro laranja. Também chamado de playground de código, no estilo do CodePen ou JSFiddle.">
+<meta name="claude:search" content="Editor e visualizador de HTML ao vivo, em português. A pessoa escreve ou abre um arquivo HTML, com CSS e JavaScript, e vê o resultado atualizar ao lado; testa larguras de tela arrastando uma régua, clica num elemento para ver seu código, dá dois cliques num texto para editá-lo, muda cores num círculo, arrasta elementos, pede mudanças por escrito, lê o console, anexa imagens e exporta o site num arquivo só. Visual em alumínio claro ou preto com ponteiro laranja. Também chamado de playground de código, no estilo do CodePen ou JSFiddle.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23ff4f00'/%3E%3Cpath d='M5 3l7 5-7 5z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/codemirror/codemirror.css">
@@ -76,6 +76,17 @@
   </section>
 </main>
 
+<form id="ask" autocomplete="off">
+  <button type="button" id="target" hidden title="O pedido vale para este item. Clique para valer para a página toda."></button>
+  <input id="request" list="ideas" aria-label="Peça uma mudança" maxlength="2000" placeholder="Peça uma mudança: faça o título entrar deslizando">
+  <button id="go">Fazer</button>
+  <datalist id="ideas">
+    <option>Faça o título entrar deslizando da esquerda</option><option>O botão cresce ao passar o mouse</option><option>As imagens aparecem de baixo ao rolar</option>
+    <option>A página aparece bem devagar</option><option>Título vermelho e botão pulsando</option><option>Mude o texto do botão para "Comprar"</option>
+    <option>Fundo da página azul escuro</option><option>Adicione um botão escrito Saiba mais</option><option>Tire a animação do título</option>
+  </datalist>
+</form>
+
 <footer>
   <button id="toggle" aria-expanded="false" aria-controls="console">Console</button>
   <button id="problems" hidden></button>
@@ -124,6 +135,7 @@
 <script src="templates.js"></script>
 <script src="html.js"></script>
 <script src="images.js"></script>
+<script src="motor.js"></script>
 <script src="bridge.js"></script>
 <script src="app.js"></script>
 </body>

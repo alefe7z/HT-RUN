@@ -7,6 +7,7 @@ Editor e visualizador de HTML ao vivo. Abra `index.html` no navegador: não há 
 - **Dois cliques num texto** do resultado: edite ali mesmo e o código muda a cada tecla. Enter ou clicar fora termina, Esc cancela.
 - **Botão direito num item** (ou a bolinha que aparece ao clicar): abre o círculo de cores para fundo, texto, borda ou desenho SVG. A cor vai para a tag do item. Shift+botão direito mostra o menu do navegador.
 - **Mover**: arraste os itens do resultado. *Livre* desloca o item (`translate`; Shift trava o eixo, setas ajustam 1 px); *Reordenar* muda o lugar da tag no HTML. Esc cancela.
+- **Peça uma mudança**: escreva em português o que quer: "título vermelho e botão pulsando", "as imagens aparecem de baixo ao rolar". Um motor local entende animações, cores, tamanho, texto, alinhamento, sombra, cantos, negrito, adicionar e remover. Não usa internet nem IA. Sem citar o item, vale para o que estiver selecionado.
 - **Inspecionar**: destaca os elementos sob o mouse e pausa os cliques da página; mover o cursor no código destaca o elemento.
 - Para isso, o resultado (nunca o seu arquivo) recebe atributos `data-ht-src` nas tags.
 - **Régua**: arraste para testar larguras, ou escolha celular, tablet ou desktop.
@@ -33,4 +34,4 @@ O código editado roda num iframe isolado (`sandbox` sem `allow-same-origin`): n
 
 ## Arquivos
 
-`app.js` (interface), `bridge.js` (código injetado no resultado), `html.js` (leitura das tags), `images.js` (imagens), `templates.js` (modelos), `vendor/` (CodeMirror 5 e js-beautify, licença MIT).
+`app.js` (interface), `bridge.js` (código injetado no resultado), `html.js` (leitura das tags), `images.js` (imagens), `motor.js` (pedidos em texto), `templates.js` (modelos), `vendor/` (CodeMirror 5 e js-beautify, licença MIT).
